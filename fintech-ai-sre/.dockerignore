@@ -1,0 +1,15 @@
+.gradle/
+*/build/classes/
+*/build/generated/
+*/build/reports/
+*/build/test-results/
+*/build/tmp/
+*/build/resolvedMainClassName
+*/build/libs/*-plain.jar
+.idea/
+*.iml
+*.log
+.git/
+.env
+.env.*
+infra/postgres/data/

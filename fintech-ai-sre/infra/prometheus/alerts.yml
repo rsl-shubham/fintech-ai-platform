@@ -1,0 +1,82 @@
+groups:
+  - name: fintech-sre-alerts
+    rules:
+      - alert: ServiceDown
+        expr: up{job="fintech-microservices"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fintech service {{ $labels.instance }} is down"
+          description: "Prometheus cannot scrape {{ $labels.instance }} for more than 30s."
+
+      - alert: HighHttp5xxRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[1m])) by (application)
+          /
+          clamp_min(sum(rate(http_server_requests_seconds_count[1m])) by (application), 0.001)
+          > 0.05
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High HTTP 5xx error rate on {{ $labels.application }}"
+          description: "More than 5% of HTTP requests returned 5xx over the last minute."
+
+      - alert: HikariPoolExhaustionPending
+        expr: hikaricp_connections_pending > 3
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "HikariCP connection pool pressure on {{ $labels.application }}"
+          description: "Threads are waiting for PostgreSQL connections (pending > 3)."
+
+      - alert: HighJvmHeapUsage
+        expr: |
+          sum(jvm_memory_used_bytes{area="heap"}) by (application)
+          /
+          clamp_min(sum(jvm_memory_max_bytes{area="heap"}) by (application), 1)
+          > 0.85
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High JVM heap usage on {{ $labels.application }}"
+          description: "JVM heap utilization exceeded 85% for 1 minute."
+
+      - alert: LedgerImbalanceDetected
+        expr: increase(fintech_ledger_imbalance_rejected_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Double-entry ledger imbalance detected"
+          description: "One or more journal postings failed debit/credit balance checks in ledger-service."
+
+      - alert: Iso20022RejectionSpike
+        expr: increase(fintech_clearing_rejections_total[5m]) > 3
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ISO 20022 pacs.002 rejection spike"
+          description: "Multiple AM17/RR05 clearing rejections detected in clearing-service."
+
+      - alert: ClearingDlqPileup
+        expr: increase(fintech_clearing_dlq_routed_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Messages routed to clearing.dlq"
+          description: "Poison or malformed clearing messages entered clearing.dlq."
+
+      - alert: PciPanViolationDetected
+        expr: increase(fintech_compliance_pci_violations_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PCI-DSS unmasked PAN detected"
+          description: "payment-service detected unmasked cardholder PAN data."

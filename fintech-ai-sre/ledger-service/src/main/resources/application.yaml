@@ -1,0 +1,76 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: ledger-service
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/fintech?currentSchema=ledger}
+    username: ${DB_USERNAME:fintech}
+    password: ${DB_PASSWORD:fintech_dev_pass}
+    hikari:
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:15}
+      minimum-idle: ${HIKARI_MIN_IDLE:3}
+      connection-timeout: ${HIKARI_CONN_TIMEOUT_MS:3000}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: ledger
+
+  flyway:
+    enabled: true
+    schemas: ledger
+    default-schema: ledger
+    create-schemas: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS:localhost:9092}
+    consumer:
+      group-id: ledger-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,loggers,env,threaddump
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+ledger:
+  settlement:
+    default-fee-bps: ${LEDGER_DEFAULT_FEE_BPS:150}
+  outbox:
+    poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:2000}
+    enabled: ${OUTBOX_ENABLED:true}
+
+fintech:
+  services:
+    payment-service-url: ${PAYMENT_SERVICE_URL:http://localhost:8081}
+
+logging:
+  structured:
+    format:
+      console: ecs
+  level:
+    root: INFO
+    com.fintech.sre.ledger: INFO
