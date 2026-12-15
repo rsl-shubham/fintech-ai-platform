@@ -1,0 +1,50 @@
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.write.local.receiver]
+}
+
+// Local Windows Spring Boot ECS JSON logs mounted at /var/log/fintech/*.log
+local.file_match "fintech_logs" {
+  path_targets = [{ "__path__" = "/var/log/fintech/*.log" }]
+}
+
+loki.source.file "fintech_logs" {
+  targets    = local.file_match.fintech_logs.targets
+  forward_to = [loki.relabel.fintech_logs.receiver]
+}
+
+loki.relabel "fintech_logs" {
+  forward_to = [loki.write.local.receiver]
+
+  rule {
+    source_labels = ["filename"]
+    regex         = ".*/([^/]+)\\.log$"
+    target_label  = "service"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

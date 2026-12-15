@@ -1,0 +1,140 @@
+{
+  "uid": "fintech-sre-overview",
+  "title": "Fintech SRE — Actuator & Prometheus Overview",
+  "tags": ["fintech", "sre", "actuator", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Service Health (Actuator UP)",
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{job=\"fintech-microservices\"}", "legendFormat": "{{instance}}" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active Firing Alerts",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)", "legendFormat": "Firing" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "HikariCP Pending DB Threads",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "hikaricp_connections_pending", "legendFormat": "{{application}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "PCI Violations + Ledger Imbalances (5m)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(increase(fintech_compliance_pci_violations_total[5m])) or vector(0)", "legendFormat": "PCI Violations" },
+        { "expr": "sum(increase(fintech_ledger_imbalance_rejected_total[5m])) or vector(0)", "legendFormat": "Ledger Imbalances" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "HTTP Request Rate by Service (req/s)",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(http_server_requests_seconds_count[1m])) by (application)", "legendFormat": "{{application}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP p95 Latency (seconds)",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[5m])) by (le, application))", "legendFormat": "{{application}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "HTTP 5xx Error Rate (req/s)",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(http_server_requests_seconds_count{status=~\"5..\"}[1m])) by (application)", "legendFormat": "{{application}} 5xx" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "JVM Heap Utilization %",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 11 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "100 * sum(jvm_memory_used_bytes{area=\"heap\"}) by (application) / clamp_min(sum(jvm_memory_max_bytes{area=\"heap\"}) by (application), 1)", "legendFormat": "{{application}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "HikariCP Active & Max Connections",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 11 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "hikaricp_connections_active", "legendFormat": "{{application}} active" },
+        { "expr": "hikaricp_connections_max", "legendFormat": "{{application}} max" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Fintech Business Events (Payments, Clearing, Risk)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 18 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(fintech_payments_authorized_total[1m]))", "legendFormat": "Payments Authorized/s" },
+        { "expr": "sum(rate(fintech_payments_captured_total[1m]))", "legendFormat": "Payments Captured/s" },
+        { "expr": "sum(rate(fintech_clearing_rejections_total[1m])) by (code)", "legendFormat": "ISO Rejection {{code}}/s" },
+        { "expr": "sum(rate(fintech_clearing_dlq_routed_total[1m]))", "legendFormat": "DLQ Routed/s" },
+        { "expr": "sum(rate(fintech_compliance_risk_decisions_total[1m])) by (decision)", "legendFormat": "Risk {{decision}}/s" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "logs",
+      "title": "Live Service Logs (Loki — All Fintech Services)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 18 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "expr": "{service=~\"payment-service|ledger-service|clearing-service\"}" }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true
+      }
+    }
+  ]
+}

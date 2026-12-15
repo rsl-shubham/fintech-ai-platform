@@ -1,0 +1,62 @@
+{
+  "uid": "fintech-logs-incidents",
+  "title": "Fintech SRE — Logs & Incident Triage",
+  "tags": ["fintech", "sre", "loki", "logs", "incidents"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Log Volume by Service (lines/min)",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "expr": "sum by (service) (count_over_time({service=~\"payment-service|ledger-service|clearing-service\"}[1m]))", "legendFormat": "{{service}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Error & Rejection Log Rate (lines/min)",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "expr": "sum by (service) (count_over_time({service=~\"payment-service|ledger-service|clearing-service\"} |~ \"ERROR|WARN|REJECTED|VIOLATION|AM17|RR05|SQLSTATE|OOM\"[1m]))", "legendFormat": "{{service}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "Error, Rejection, DLQ & PCI Violation Logs",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 6 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "expr": "{service=~\"payment-service|ledger-service|clearing-service\"} |~ \"ERROR|WARN|REJECTED|VIOLATION|AM17|RR05|clearing\\.dlq|Exception\"" }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Full JSON Stream (Filterable by correlationId / paymentId / msgId)",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 15 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "expr": "{service=~\"payment-service|ledger-service|clearing-service\"} | json" }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true
+      }
+    }
+  ]
+}
