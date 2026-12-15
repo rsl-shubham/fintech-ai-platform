@@ -1,4 +1,4 @@
-rootProject.name = 'fintech-ai-sre'
+rootProject.name = 'fintech-ai-platform'
 
 [
     'payment-service',
