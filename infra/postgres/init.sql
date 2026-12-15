@@ -21,6 +21,7 @@ BEGIN
 END
 $$;
 
+GRANT pg_read_all_stats TO sre_readonly;
 GRANT USAGE ON SCHEMA payment, ledger, clearing, compliance, rag, audit TO sre_readonly;
 GRANT SELECT ON ALL TABLES IN SCHEMA payment, ledger, clearing, compliance, rag, audit TO sre_readonly;
 

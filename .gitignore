@@ -23,3 +23,16 @@ logs/
 .env
 .env.*
 !.env.example
+
+# Python / AI SRE Agent
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
