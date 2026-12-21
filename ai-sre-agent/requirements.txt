@@ -1,3 +1,4 @@
+# ── Shared with the Investigator Agent ─────────────────
 httpx>=0.28,<1.0
 psycopg[binary]>=3.2,<4.0
 docker>=7.0,<8.0
@@ -13,3 +14,10 @@ fastapi>=0.115,<1.0
 uvicorn[standard]>=0.32,<1.0
 redis>=5.0
 langgraph-checkpoint-redis>=0.1
+
+# ── Knowledge Agent ────────────────────────────────────
+sentence-transformers>=3.0,<6.0
+
+# ── Only for knowledge/visualize_embeddings.py ─────────
+matplotlib>=3.8,<4.0
+scikit-learn>=1.4,<2.0
