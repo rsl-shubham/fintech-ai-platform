@@ -32,6 +32,5 @@ Welcome to the documentation for **Fintech AI Platform**. For setup, build, run,
 4. **Use small, clear sections with plain-language explanations:** Write in a natural flow and briefly explain domain or technical terms (for example, idempotency, double-entry ledger, PromQL, RAG) when introducing them.
 5. **Do not add project status trackers or session handoffs:** Update the actual service/agent documentation when work is completed rather than keeping separate status checklists.
 6. **TODO for upcoming agents:**
-   - [ ] Fill out [Knowledge Agent Docs](knowledge-agent/README.md) once `ai-sre-agent/knowledge/` and `tests/knowledge/` are implemented.
    - [ ] Fill out [Boss Agent Docs](boss-agent/README.md) once `ai-sre-agent/boss/` and `tests/boss/` are implemented.
    - [ ] Update [Infrastructure & Observability](services/infrastructure/README.md) when Alertmanager webhook routing is connected to the Boss Agent.
