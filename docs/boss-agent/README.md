@@ -1,73 +1,94 @@
 # Boss Agent
 
-The **Boss Agent** (`ai-sre-agent/boss/`) is the incident coordinator: receiving alerts from Alertmanager or engineers, dispatching the **Investigator Agent** and **Knowledge Agent** in parallel, running a Critic refinement loop, scoring confidence, persisting checkpoints and audit records, and pausing for human approval before action.
+The **Boss Agent** (`ai-sre-agent/boss/`) is the central coordinator for incident triage. When an alert fires or an engineer pastes an error log, Boss calls the **Investigator Agent** and **Knowledge Agent** in parallel, combines their findings with an LLM, scores how confident it is, and pauses for human approval before anything is acted on.
 
 ---
 
-## 1. Architecture
+## 1. How It Works
 
 ```text
-Alertmanager Webhook (POST /alerts or /webhooks/alertmanager) / API / CLI
+Alertmanager Webhook (POST /alerts) / Streamlit UI / CLI
         │
         ▼
 boss/agent.py (LangGraph StateGraph + Redis Checkpointer)
-   ├── normalize_incident      (resolve service, map instance ports, correlate thread_id)
-   ├── dispatch_agents         (ThreadPoolExecutor -> InvestigatorPort + KnowledgePort)
-   ├── synthesize_and_score    (LLM DiagnosisDraft + confidence 0.00–1.00 & band routing)
-   ├── critic_review           (CriticEvaluation loop, up to BOSS_MAX_CRITIC_ROUNDS=3)
-   ├── human_approval_gate     (LangGraph interrupt() -> Approve / Reject / Follow-Up)
-   └── finalize_and_audit      (PostgreSQL `audit` schema persistence)
+   ├── 1. normalize_incident    Resolves the service name from labels, port (8081-8083), or hint
+   ├── 2. dispatch_agents       Runs InvestigatorPort and KnowledgePort in parallel
+   ├── 3. synthesize_and_score  Uses an LLM to write DiagnosisDraft and computes confidence (0.00-1.00)
+   ├── 4. critic_review         If confidence is Medium (0.60-0.84), refines queries (up to 3 rounds)
+   ├── 5. prepare_approval      Saves awaiting_approval state to PostgreSQL audit tables
+   ├── 6. human_approval_gate   Pauses with LangGraph interrupt() for Approve, Reject, or Follow-Up
+   └── 7. finalize_and_audit    Saves the final human decision to PostgreSQL audit tables
 ```
 
-- **Placeholders:** While Investigator and Knowledge integration is pending, Boss uses `StaticMockInvestigator` and `StaticMockKnowledge` (`boss/placeholders.py`) behind `InvestigatorPort` and `KnowledgePort` (`boss/adapters.py`).
-- **Confidence Routing:**
-  - **High (`>= 0.85`):** `present_fix` → pause at human approval gate.
-  - **Medium (`0.60–0.84`):** `critic_loop` → refine queries and re-dispatch (up to 3 rounds).
-  - **Low (`< 0.60`):** `escalate_to_human` → highlight evidence gaps at human approval gate.
+### Confidence Routing
+- **High (`0.85` to `1.00`):** Both agents agree and the evidence is complete. Boss sends the fix straight to human approval.
+- **Medium (`0.60` to `0.84`):** Some evidence is missing or has warnings. Boss runs the Critic loop to ask better follow-up questions (up to 3 rounds).
+- **Low (`below 0.60`):** Evidence is missing or an agent failed. Boss stops retrying and escalates the gaps to a human engineer.
+
+### Real Agents vs. Placeholders
+- By default (`BOSS_USE_PLACEHOLDERS=false`), Boss uses `RealInvestigatorAdapter` (calling `investigator.agent`) and `RealKnowledgeAdapter` (reusing one `KnowledgeAgent` instance so the embedding model loads only once).
+- For offline demos or tests without live services, pass `--placeholders` on the CLI or set `BOSS_USE_PLACEHOLDERS=true` to use `StaticMockInvestigator` and `StaticMockKnowledge`.
 
 ---
 
 ## 2. Module Reference
 
-| Module | Responsibility |
+| File | What It Does |
 | :--- | :--- |
-| `config.py` | `BossConfig` and `load_boss_config()` reading repo-root `.env` |
-| `models.py` | Pydantic models (`AlertmanagerWebhookPayload`, `IncidentInput`, `DiagnosisDraft`, `CriticEvaluation`, `HumanDecision`, `BossReport`) |
-| `adapters.py` | `InvestigatorPort` / `KnowledgePort` protocols, `resolve_service()`, and `alertmanager_to_incidents()` |
-| `placeholders.py` | `StaticMockInvestigator` and `StaticMockKnowledge` static scenario fixtures |
-| `llm.py` | `create_boss_llm()` (`groq` / `gemini` / `openai`) and `invoke_structured_llm()` |
-| `confidence.py` | Grounded confidence scoring (`compute_confidence()`) and routing thresholds |
-| `critic.py` | `evaluate_with_critic()` for gap/contradiction detection and query refinement |
-| `audit.py` | `PostgresAuditStore` (`audit.incident_runs`, `audit.incident_events`) and `InMemoryAuditStore` |
-| `agent.py` | LangGraph `StateGraph`, `BossCoordinator`, Redis/`MemorySaver` checkpointer factory, CLI |
-| `server.py` | FastAPI server on port `8090` (`/health`, `/alerts`, `/webhooks/alertmanager`, `/incidents`, `/incidents/{thread_id}`, `/incidents/{thread_id}/decision`) |
+| `boss/config.py` | Loads settings from the root `.env` file (`BossConfig`, `load_boss_config()`). |
+| `boss/models.py` | Pydantic models for alerts, agent results (`InvestigatorResult`, `KnowledgeResult`), `DiagnosisDraft`, `HumanDecision`, and `BossReport`. |
+| `boss/adapters.py` | Defines `InvestigatorPort` and `KnowledgePort` interfaces, `RealInvestigatorAdapter`, `RealKnowledgeAdapter`, and `resolve_service()`. |
+| `boss/placeholders.py` | Static mock responses (`StaticMockInvestigator`, `StaticMockKnowledge`) for offline testing. |
+| `boss/llm.py` | Creates the chat model (`groq`, `gemini`, or `openai`) and parses structured JSON responses. |
+| `boss/confidence.py` | Computes the `0.00-1.00` confidence score from live evidence, Knowledge warnings, and LLM confidence. |
+| `boss/critic.py` | Asks the Critic LLM what signals are missing and builds follow-up queries. |
+| `boss/audit.py` | Creates and writes to `audit.incident_runs` and `audit.incident_events` in PostgreSQL (`InMemoryAuditStore` for tests). |
+| `boss/agent.py` | Builds the LangGraph workflow (`BossCoordinator`), manages Redis/`MemorySaver` checkpoints, and provides the CLI. |
+| `boss/server.py` | FastAPI server on port `8090` for Alertmanager webhooks, ad-hoc incidents, and human decisions. |
+| `app.py` | Streamlit dashboard on port `8501` for submitting incidents and approving, rejecting, or following up. |
 
 ---
 
-## 3. Configuration & Usage
+## 3. Configuration (`.env`)
 
-### Environment Variables (`.env`)
-- **LLM (required at runtime):** `GROQ_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`, plus optional `BOSS_LLM_PROVIDER` (`auto|groq|gemini|openai`) and `BOSS_LLM_MODEL`
-- **Redis Checkpointer:** `REDIS_HOST` (`localhost`), `REDIS_PORT` (`6379`), or `REDIS_URL`
-- **PostgreSQL Audit Schema:** `PG_HOST`, `POSTGRES_HOST_PORT` (`5433`), `POSTGRES_DB` (`fintech`), `POSTGRES_USER`, `POSTGRES_PASSWORD`, or `PG_AUDIT_DSN`
-- **Server & Loop Caps:** `BOSS_HOST` (`0.0.0.0`), `BOSS_PORT` (`8090`), `BOSS_MAX_CRITIC_ROUNDS` (`3`), `BOSS_HIGH_CONFIDENCE_THRESHOLD` (`0.85`), `BOSS_MEDIUM_CONFIDENCE_THRESHOLD` (`0.60`)
+Boss reads environment variables from the repository root `.env`:
 
-### CLI, Server & Tests (`ai-sre-agent/`)
+- **LLM Keys:** Set `GEMINI_API_KEY` (required by the Knowledge Agent, and used by Boss by default). Boss also supports `GROQ_API_KEY` and `OPENAI_API_KEY` via `BOSS_LLM_PROVIDER` (`auto|gemini|groq|openai`) and `BOSS_LLM_MODEL`.
+- **Investigator Mode:** `BOSS_INVESTIGATOR_MODE` (`deterministic` by default for speed, or `llm` for tool-calling mode).
+- **Redis Checkpointer:** `REDIS_HOST` (`localhost`), `REDIS_PORT` (`6379`), or `REDIS_URL`. Redis must run `redis/redis-stack-server` so `langgraph-checkpoint-redis` has RediSearch and RedisJSON.
+- **PostgreSQL Audit Schema:** `PG_HOST` (`localhost`), `POSTGRES_HOST_PORT` (`5433`), `POSTGRES_DB` (`fintech`), `POSTGRES_USER` (`fintech`), `POSTGRES_PASSWORD`, or `PG_AUDIT_DSN`.
+- **Server & Thresholds:** `BOSS_PORT` (`8090`), `BOSS_MAX_CRITIC_ROUNDS` (`3`), `BOSS_HIGH_CONFIDENCE_THRESHOLD` (`0.85`), `BOSS_MEDIUM_CONFIDENCE_THRESHOLD` (`0.60`).
+
+---
+
+## 4. HTTP API (`boss/server.py`, Port `8090`)
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /health` | Confirms the Boss API server is running. |
+| `POST /alerts` and `POST /webhooks/alertmanager` | Receives Alertmanager webhooks, ignores `resolved` alerts, deduplicates active alerts by `fingerprint`, and starts Boss triage. |
+| `POST /incidents` | Starts an investigation from an ad-hoc `alert_name`, `service`, and `query_hint`. |
+| `GET /incidents` | Lists recent incidents (`?limit=20`). |
+| `GET /incidents/{thread_id}` | Returns the full `BossReport` for one incident. |
+| `POST /incidents/{thread_id}/decision` | Resumes a paused incident with `{"decision": "approve" | "reject" | "follow_up", "comment": "...", "decided_by": "..."}`. |
+
+---
+
+## 5. Run & Test Commands (`ai-sre-agent/`)
+
+Run these commands inside your activated virtual environment (`source .venv/bin/activate` from `ai-sre-agent/`):
 
 ```zsh
-# Run Boss unit tests
-.venv/bin/pytest tests/boss -v
+# Run Boss unit tests (mocked LLM, MemorySaver, and in-memory audit)
+pytest tests/boss -v
 
-# Run CLI triage (use --memory for local runs without Redis/PostgreSQL)
-.venv/bin/python -m boss.agent --alert ServiceDown --service payment-service --memory
+# Run a single triage from the terminal (uses live Redis, Postgres, and real agents)
+python -m boss.agent --alert Iso20022RejectionSpike --service clearing-service
 
-# Start FastAPI webhook & HITL server on :8090
-.venv/bin/python -m boss.server
+# Run offline with static placeholders and in-memory state (no Docker needed)
+python -m boss.agent --alert ServiceDown --service payment-service --memory --placeholders
+
+# Start the FastAPI server (:8090) and Streamlit dashboard (:8501)
+python -m boss.server
+streamlit run app.py
 ```
-
----
-
-## 4. Remaining Integration TODO
-
-- [ ] Swap `StaticMockInvestigator` and `StaticMockKnowledge` for the real `investigator/` and `knowledge/` adapters.
-- [ ] Wire `infra/alertmanager/alertmanager.yml` to `http://host.docker.internal:8090/alerts` (or container service URL).

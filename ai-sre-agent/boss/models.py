@@ -57,29 +57,45 @@ class InvestigatorResult(BaseModel):
     logs: dict[str, Any] = Field(default_factory=dict)
     database: dict[str, Any] = Field(default_factory=dict)
     containers: dict[str, Any] = Field(default_factory=dict)
+    tool_trace: list[dict[str, Any]] = Field(default_factory=list)
     errors: dict[str, str] = Field(default_factory=dict)
 
 
-class KnowledgeChunk(BaseModel):
-    """Single retrieved runbook or compliance chunk returned by KnowledgePort."""
+class KnowledgeCitation(BaseModel):
+    """Exact document and section citation returned by KnowledgePort."""
 
-    chunk_id: str
-    doc_path: str
-    section_title: str
-    content: str
-    score: float = 0.0
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    source: str
+    section: str
+
+
+class KnowledgeStep(BaseModel):
+    """Actionable step returned by KnowledgePort, including verification and approval flags."""
+
+    instruction: str
+    command: Optional[str] = None
+    command_verified: Optional[bool] = None
+    command_adapted: bool = False
+    needs_approval: bool = False
+    citations: list[KnowledgeCitation] = Field(default_factory=list)
 
 
 class KnowledgeResult(BaseModel):
-    """Normalized output contract returned by KnowledgePort implementations."""
+    """Normalized output contract matching KnowledgeReport from knowledge/agent.py."""
 
     agent_name: str = "knowledge"
+    answered_at: str = ""
     query: str = ""
-    chunks: list[KnowledgeChunk] = Field(default_factory=list)
-    recommended_steps: list[str] = Field(default_factory=list)
-    citations: list[str] = Field(default_factory=list)
+    alert_name: Optional[str] = None
+    service: Optional[str] = None
+    answer_found: bool = False
+    summary: str = ""
+    recommended_steps: list[KnowledgeStep] = Field(default_factory=list)
+    citations: list[KnowledgeCitation] = Field(default_factory=list)
+    missing_information: str = ""
+    documents_used: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     errors: dict[str, str] = Field(default_factory=dict)
+    llm_model: Optional[str] = None
 
 
 class DiagnosisDraft(BaseModel):

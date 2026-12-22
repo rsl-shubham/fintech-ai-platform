@@ -15,8 +15,9 @@ from boss.models import (
     DiagnosisDraft,
     IncidentInput,
     InvestigatorResult,
-    KnowledgeChunk,
+    KnowledgeCitation,
     KnowledgeResult,
+    KnowledgeStep,
 )
 
 
@@ -59,17 +60,20 @@ def test_confidence_high_when_both_agents_corroborate() -> None:
         findings=["OOM kill exit_code=137"],
         summary="payment-service OOM killed.",
     )
+    cit = KnowledgeCitation(source="runbooks/oom-kill.md", section="Fix")
     know = KnowledgeResult(
         query="OOM kill",
-        chunks=[KnowledgeChunk(chunk_id="c1", doc_path="runbooks/oom.md", section_title="Fix", content="Increase Xmx")],
-        recommended_steps=["Increase memory limit"],
-        citations=["runbooks/oom.md#Fix"],
+        answer_found=True,
+        summary="Increase memory limit.",
+        recommended_steps=[KnowledgeStep(instruction="Increase memory limit", citations=[cit])],
+        citations=[cit],
+        documents_used=["runbooks/oom-kill.md"],
     )
     diag = DiagnosisDraft(
         root_cause="JVM heap exceeded container RAM limit.",
         summary="payment-service OOM killed.",
         recommended_steps=["Increase memory limit"],
-        citations=["runbooks/oom.md#Fix"],
+        citations=["runbooks/oom-kill.md#Fix"],
         llm_confidence=0.92,
     )
 
@@ -78,6 +82,34 @@ def test_confidence_high_when_both_agents_corroborate() -> None:
     assert score >= 0.85
     assert band == "high"
     assert action == "present_fix"
+
+
+def test_confidence_penalizes_knowledge_warnings_and_missing_info() -> None:
+    inv = InvestigatorResult(
+        service="payment-service",
+        findings=["HTTP 5xx rate 14%"],
+        summary="5xx spike",
+    )
+    cit = KnowledgeCitation(source="runbooks/bad-deploy-error-spike.md", section="Fix")
+    know = KnowledgeResult(
+        query="5xx spike",
+        answer_found=True,
+        recommended_steps=[KnowledgeStep(instruction="Check deploy", command_verified=False, citations=[cit])],
+        citations=[cit],
+        missing_information="Missing deployment commit hash.",
+        warnings=["This command is not in the documents"],
+    )
+    diag = DiagnosisDraft(
+        root_cause="Possible bad deploy",
+        summary="5xx spike",
+        llm_confidence=0.80,
+    )
+
+    score, band, action = compute_confidence(inv, know, diag, {}, _cfg())
+
+    assert 0.60 <= score < 0.85
+    assert band == "medium"
+    assert action == "critic_loop"
 
 
 def test_confidence_medium_triggers_critic_when_one_agent_lacks_hits() -> None:

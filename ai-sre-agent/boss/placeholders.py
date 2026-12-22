@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from boss.models import InvestigatorResult, KnowledgeChunk, KnowledgeResult
+from boss.models import InvestigatorResult, KnowledgeCitation, KnowledgeResult, KnowledgeStep
 
 _INVESTIGATOR_FIXTURES: dict[str, dict] = {
     "ServiceDown": {
@@ -66,57 +66,49 @@ _INVESTIGATOR_FIXTURES: dict[str, dict] = {
 _KNOWLEDGE_FIXTURES: dict[str, dict] = {
     "ServiceDown": {
         "doc_path": "runbooks/oom-kill.md",
-        "section_title": "Mitigation & Heap Tuning",
-        "chunk_id": "oom-kill#mitigation",
-        "content": "Verify Docker OOMKilled=true and exit code 137. Increase container memory limit and align -Xmx <= 75% of container RAM, then inspect heap dump before rolling restart.",
+        "section_title": "Fix",
+        "summary": "Verify OOMKilled=true (exit code 137), raise container memory limits, and tune -Xmx.",
         "steps": [
-            "Confirm OOMKilled=true and exit code 137 in Docker inspect output.",
-            "Increase container memory limit and set JAVA_TOOL_OPTIONS -Xmx below 75% of container limit.",
-            "Restart the affected service container and verify /actuator/health and Prometheus up == 1.",
+            ("Confirm OOMKilled=true and exit code 137 in Docker inspect output.", "docker inspect fintech-payment-service", False),
+            ("Increase container memory limit and set JAVA_TOOL_OPTIONS -Xmx below 75% of container limit.", None, True),
+            ("Restart the affected service container and verify /actuator/health and Prometheus up == 1.", "curl -fsS http://localhost:8081/actuator/health", False),
         ],
     },
     "HikariPoolExhaustionPending": {
         "doc_path": "runbooks/db-pool-exhaustion.md",
-        "section_title": "Resolving HikariCP Saturation",
-        "chunk_id": "db-pool-exhaustion#resolution",
-        "content": "Inspect pg_stat_activity for blocked or long-running transactions holding locks. Identify offending query/caller, verify hikari maximum-pool-size vs Postgres max_connections (80), and terminate blocking idle-in-transaction sessions after approval.",
+        "section_title": "Fix",
+        "summary": "Inspect pg_stat_activity for blocked transactions and verify Hikari pool sizing vs max_connections.",
         "steps": [
-            "Identify long-running/blocking PIDs in pg_stat_activity.",
-            "Verify total Hikari max pool sizes across services remain under Postgres max_connections=80.",
-            "Mitigate the blocking transaction/caller and confirm hikaricp_connections_pending drops to 0.",
+            ("Identify long-running/blocking PIDs in pg_stat_activity.", None, False),
+            ("Terminate blocking idle-in-transaction sessions after human approval.", "SELECT pg_terminate_backend(<pid>);", True),
         ],
     },
     "LedgerImbalanceDetected": {
         "doc_path": "runbooks/ledger-imbalance.md",
-        "section_title": "Double-Entry Reconciliation & Freeze Protocol",
-        "chunk_id": "ledger-imbalance#reconciliation",
-        "content": "Any DEBIT != CREDIT discrepancy violates double-entry accounting rules. Freeze affected settlement batch payouts, inspect ledger.ledger_entries by transaction_id, and post a compensating balanced adjustment journal entry after finance sign-off.",
+        "section_title": "Fix",
+        "summary": "Hold affected payouts, inspect ledger.ledger_entries, and post a balanced adjustment.",
         "steps": [
-            "Hold automated settlement payouts for the affected merchant/transaction.",
-            "Inspect imbalanced transaction_id rows in ledger.ledger_entries.",
-            "Prepare and approve a balanced compensating journal posting to restore DEBIT == CREDIT.",
+            ("Hold automated settlement payouts for the affected merchant/transaction.", None, True),
+            ("Inspect imbalanced transaction_id rows in ledger.ledger_entries.", None, False),
+            ("Post a balanced compensating journal entry after finance sign-off.", None, True),
         ],
     },
     "ClearingDlqPileup": {
         "doc_path": "runbooks/kafka-dlq-pileup.md",
-        "section_title": "Clearing DLQ Triage & Replay",
-        "chunk_id": "kafka-dlq-pileup#triage",
-        "content": "Inspect clearing.dlq_records error_reason and ISO 20022 pacs.008 schema validation errors. Fix malformed upstream payloads before replaying DLQ messages; never purge DLQ without audit.",
+        "section_title": "Fix",
+        "summary": "Inspect clearing.dlq_records error_reason and fix malformed payloads before replaying.",
         "steps": [
-            "Inspect error_reason and message_key in clearing.dlq_records.",
-            "Fix schema/IBAN validation issue in upstream producer or reject invalid batch.",
-            "Replay corrected payloads to clearing.outbound and verify DLQ growth stops.",
+            ("Inspect error_reason and message_key in clearing.dlq_records.", None, False),
+            ("Fix schema/IBAN validation issue in upstream producer and replay corrected payloads.", None, True),
         ],
     },
     "HighHttp5xxRate": {
-        "doc_path": "runbooks/http-5xx-spike.md",
-        "section_title": "Error Spike Triage & Rollback",
-        "chunk_id": "http-5xx-spike#triage",
-        "content": "Correlate 5xx spike start time with downstream service health and recent deployments. Check dependent service /actuator/health (e.g. ledger-service for refunds) or roll back faulty deployment.",
+        "doc_path": "runbooks/bad-deploy-error-spike.md",
+        "section_title": "Fix",
+        "summary": "Check health of downstream services called synchronously or roll back faulty deployment.",
         "steps": [
-            "Check health of downstream services called synchronously (ledger-service, payment-service).",
-            "Inspect recent error stack traces in Loki and compare with recent deployment changes.",
-            "Restore unhealthy downstream service or roll back faulty release.",
+            ("Check health of downstream services (ledger-service, payment-service).", "curl -fsS http://localhost:8082/actuator/health", False),
+            ("Restore unhealthy downstream service or roll back faulty release.", None, True),
         ],
     },
 }
@@ -177,7 +169,7 @@ class StaticMockInvestigator:
 
 
 class StaticMockKnowledge:
-    """Static placeholder KnowledgePort implementation for standalone Boss development."""
+    """Static placeholder KnowledgePort implementation matching KnowledgeReport."""
 
     def __init__(
         self,
@@ -192,44 +184,52 @@ class StaticMockKnowledge:
         query: str,
         alert_name: Optional[str] = None,
         service: Optional[str] = None,
-        top_k: int = 5,
     ) -> KnowledgeResult:
         if self._raise_error is not None:
             raise self._raise_error
         if self._override_result is not None:
             return self._override_result
 
+        now = datetime.now(timezone.utc).isoformat()
         fixture = _KNOWLEDGE_FIXTURES.get(alert_name or "")
         if fixture is None:
-            chunk = KnowledgeChunk(
-                chunk_id="general-triage#overview",
-                doc_path="runbooks/general-triage.md",
-                section_title="General Service Triage",
-                content=(
-                    f"Placeholder runbook guidance for query '{query}' on service '{service or 'all'}': "
-                    "check service health, recent logs, and DB connectivity before taking action."
-                ),
-                score=0.72,
-                metadata={"service": service or "general", "doc_type": "runbook", "placeholder": True},
-            )
+            citation = KnowledgeCitation(source="runbooks/general-triage.md", section="Overview")
             return KnowledgeResult(
+                answered_at=now,
                 query=query,
-                chunks=[chunk],
-                recommended_steps=["Verify service /actuator/health and review recent error logs."],
-                citations=[f"{chunk.doc_path}#{chunk.section_title}"],
+                alert_name=alert_name,
+                service=service,
+                answer_found=True,
+                summary=f"Placeholder guidance for '{query}' on '{service or 'all'}'.",
+                recommended_steps=[
+                    KnowledgeStep(
+                        instruction="Verify service /actuator/health and review recent error logs.",
+                        citations=[citation],
+                    )
+                ],
+                citations=[citation],
+                documents_used=[citation.source],
             )
 
-        chunk = KnowledgeChunk(
-            chunk_id=fixture["chunk_id"],
-            doc_path=fixture["doc_path"],
-            section_title=fixture["section_title"],
-            content=fixture["content"],
-            score=0.92,
-            metadata={"alert_name": alert_name, "service": service or "fintech", "doc_type": "runbook"},
-        )
+        citation = KnowledgeCitation(source=fixture["doc_path"], section=fixture["section_title"])
+        steps = [
+            KnowledgeStep(
+                instruction=instruction,
+                command=cmd,
+                command_verified=True if cmd else None,
+                needs_approval=needs_approval,
+                citations=[citation],
+            )
+            for instruction, cmd, needs_approval in fixture["steps"]
+        ]
         return KnowledgeResult(
+            answered_at=now,
             query=query,
-            chunks=[chunk][:top_k],
-            recommended_steps=list(fixture["steps"]),
-            citations=[f"{chunk.doc_path}#{chunk.section_title}"],
+            alert_name=alert_name,
+            service=service,
+            answer_found=True,
+            summary=fixture["summary"],
+            recommended_steps=steps,
+            citations=[citation],
+            documents_used=[citation.source],
         )

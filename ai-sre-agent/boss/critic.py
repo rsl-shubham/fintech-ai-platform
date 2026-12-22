@@ -18,7 +18,7 @@ from boss.models import (
 _CRITIC_SYSTEM_PROMPT = """You are the Boss Agent Critic in an AI SRE triage system.
 Review the incident context, Investigator evidence, Knowledge runbook chunks, and the draft diagnosis.
 Your job:
-1. Check whether key live signals or runbook guidance are missing or contradictory.
+1. Check whether key live signals, Knowledge missing_information/warnings, or runbook steps are missing or contradictory.
 2. If gaps exist that can be resolved by another pass, set has_gaps=true and propose refined follow_up_investigator_hint and/or follow_up_knowledge_query that differ from the current queries.
 3. If the evidence is already sufficient or no better follow-up query would help, set has_gaps=false."""
 

@@ -32,6 +32,8 @@ class BossConfig:
     medium_confidence_threshold: float = 0.60
     max_critic_rounds: int = 3
     max_follow_up_rounds: int = 3
+    investigator_mode: str = "deterministic"
+    use_placeholders: bool = False
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None
     groq_api_key: Optional[str] = None
@@ -105,6 +107,8 @@ def load_boss_config(env_file: Optional[Path] = None) -> BossConfig:
         medium_confidence_threshold=float(os.getenv("BOSS_MEDIUM_CONFIDENCE_THRESHOLD", "0.60")),
         max_critic_rounds=max(0, int(os.getenv("BOSS_MAX_CRITIC_ROUNDS", "3"))),
         max_follow_up_rounds=max(1, int(os.getenv("BOSS_MAX_FOLLOW_UP_ROUNDS", "3"))),
+        investigator_mode=(os.getenv("BOSS_INVESTIGATOR_MODE", "deterministic").strip().lower() or "deterministic"),
+        use_placeholders=os.getenv("BOSS_USE_PLACEHOLDERS", "false").strip().lower() in {"1", "true", "yes"},
         llm_provider=llm_provider,
         llm_model=os.getenv("BOSS_LLM_MODEL") or None,
         groq_api_key=groq_api_key,

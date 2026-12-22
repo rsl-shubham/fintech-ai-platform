@@ -31,6 +31,6 @@ Welcome to the documentation for **Fintech AI Platform**. For setup, build, run,
 3. **Place agent docs in `docs/<agent-name>-agent/README.md`:** Keep each agent's documentation isolated to its own folder (`docs/investigator-agent/`, `docs/knowledge-agent/`, `docs/boss-agent/`) so it only describes that agent.
 4. **Use small, clear sections with plain-language explanations:** Write in a natural flow and briefly explain domain or technical terms (for example, idempotency, double-entry ledger, PromQL, RAG) when introducing them.
 5. **Do not add project status trackers or session handoffs:** Update the actual service/agent documentation when work is completed rather than keeping separate status checklists.
-6. **TODO for upcoming agents:**
-   - [ ] Fill out [Boss Agent Docs](boss-agent/README.md) once `ai-sre-agent/boss/` and `tests/boss/` are implemented.
-   - [ ] Update [Infrastructure & Observability](services/infrastructure/README.md) when Alertmanager webhook routing is connected to the Boss Agent.
+6. **TODO for upcoming updates:**
+   - [x] Fill out [Boss Agent Docs](boss-agent/README.md) once `ai-sre-agent/boss/` and `tests/boss/` are implemented.
+   - [ ] Update [Infrastructure & Observability](services/infrastructure/README.md) with the wired Alertmanager Boss webhook details.

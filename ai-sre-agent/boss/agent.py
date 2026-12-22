@@ -14,7 +14,12 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from boss.adapters import InvestigatorPort, KnowledgePort, resolve_service
+from boss.adapters import (
+    InvestigatorPort,
+    KnowledgePort,
+    create_default_adapters,
+    resolve_service,
+)
 from boss.audit import AuditStore, InMemoryAuditStore, PostgresAuditStore
 from boss.confidence import compute_confidence
 from boss.config import BossConfig, load_boss_config
@@ -28,7 +33,6 @@ from boss.models import (
     InvestigatorResult,
     KnowledgeResult,
 )
-from boss.placeholders import StaticMockInvestigator, StaticMockKnowledge
 
 _SYNTHESIS_SYSTEM_PROMPT = """You are the Boss Agent (SRE Incident Coordinator) for a fintech payment platform.
 Synthesize the Investigator Agent's live evidence and the Knowledge Agent's runbook chunks into a clear DiagnosisDraft.
@@ -152,8 +156,11 @@ def build_boss_graph(
     """Build the compiled LangGraph Boss coordinator state machine."""
     config = cfg or load_boss_config()
     model = llm or create_boss_llm(config)
-    inv_port: InvestigatorPort = investigator or StaticMockInvestigator()
-    know_port: KnowledgePort = knowledge or StaticMockKnowledge()
+    default_inv, default_know = (
+        create_default_adapters(config) if (investigator is None or knowledge is None) else (None, None)
+    )
+    inv_port: InvestigatorPort = investigator or default_inv  # type: ignore[assignment]
+    know_port: KnowledgePort = knowledge or default_know  # type: ignore[assignment]
     saver = checkpointer or MemorySaver()
 
     def normalize_incident(state: BossState) -> dict[str, Any]:
@@ -332,6 +339,11 @@ def build_boss_graph(
 
     def human_approval_gate(state: BossState) -> dict[str, Any]:
         pending_report = state_to_report(state, status_override="awaiting_approval")
+        know_steps = (
+            pending_report.knowledge_result.recommended_steps
+            if pending_report.knowledge_result
+            else []
+        )
         raw_decision = interrupt(
             {
                 "thread_id": state["thread_id"],
@@ -341,6 +353,10 @@ def build_boss_graph(
                 "confidence_band": pending_report.confidence_band,
                 "routing_action": pending_report.routing_action,
                 "diagnosis": state.get("diagnosis"),
+                "needs_approval_steps": [s.instruction for s in know_steps if s.needs_approval],
+                "unverified_commands": [
+                    s.command for s in know_steps if s.command and s.command_verified is False
+                ],
             }
         )
         decision = HumanDecision.model_validate(raw_decision)
@@ -424,8 +440,15 @@ class BossCoordinator:
         audit_store: Optional[AuditStore] = None,
         checkpointer: Optional[BaseCheckpointSaver] = None,
         use_memory_checkpointer: bool = False,
+        use_placeholders: Optional[bool] = None,
     ) -> None:
         self.cfg = cfg or load_boss_config()
+        if investigator is None or knowledge is None:
+            default_inv, default_know = create_default_adapters(
+                self.cfg, use_placeholders=use_placeholders
+            )
+            investigator = investigator or default_inv
+            knowledge = knowledge or default_know
         self.audit_store: AuditStore = audit_store or (
             InMemoryAuditStore() if use_memory_checkpointer else PostgresAuditStore(self.cfg)
         )
@@ -495,6 +518,10 @@ class BossCoordinator:
         status = "awaiting_approval" if getattr(snapshot, "tasks", None) else values.get("status", "completed")
         return state_to_report(values, status_override=status)
 
+    def list_incidents(self, limit: int = 20) -> list[BossReport]:
+        """List recent incident runs from the audit store."""
+        return self.audit_store.list_incidents(limit=limit)
+
 
 def run_incident(
     alert_name: Optional[str] = None,
@@ -507,6 +534,7 @@ def run_incident(
     knowledge: Optional[KnowledgePort] = None,
     audit_store: Optional[AuditStore] = None,
     use_memory_checkpointer: bool = False,
+    use_placeholders: Optional[bool] = None,
 ) -> BossReport:
     """Convenience function to run one incident through BossCoordinator."""
     coordinator = BossCoordinator(
@@ -516,6 +544,7 @@ def run_incident(
         knowledge=knowledge,
         audit_store=audit_store,
         use_memory_checkpointer=use_memory_checkpointer,
+        use_placeholders=use_placeholders,
     )
     incident = IncidentInput(
         thread_id=thread_id or f"inc-{uuid.uuid4().hex[:12]}",
@@ -538,6 +567,11 @@ def _main() -> None:
         action="store_true",
         help="Use in-memory checkpointer & audit store instead of Redis/PostgreSQL",
     )
+    parser.add_argument(
+        "--placeholders",
+        action="store_true",
+        help="Use static placeholder Investigator and Knowledge outputs instead of live agents",
+    )
     args = parser.parse_args()
 
     report = run_incident(
@@ -546,6 +580,7 @@ def _main() -> None:
         query_hint=args.hint,
         thread_id=args.thread_id,
         use_memory_checkpointer=args.memory,
+        use_placeholders=args.placeholders,
     )
     print(report.model_dump_json(indent=2))
 

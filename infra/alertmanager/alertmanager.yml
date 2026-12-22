@@ -10,7 +10,7 @@ route:
 
 receivers:
   - name: default-log
-    # Phase 2: point to http://host.docker.internal:8001/webhooks/alertmanager
+    # Points to Boss Agent running on host (:8090). When Boss runs in Docker, use http://ai-sre-agent:8090/alerts
     webhook_configs:
-      - url: "http://host.docker.internal:8081/actuator/health"
-        send_resolved: false
+      - url: "http://host.docker.internal:8090/alerts"
+        send_resolved: true

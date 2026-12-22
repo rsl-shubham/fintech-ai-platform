@@ -74,6 +74,8 @@ class AuditStore(Protocol):
 
     def get_incident_by_thread(self, thread_id: str) -> Optional[BossReport]: ...
 
+    def list_incidents(self, limit: int = 20) -> list[BossReport]: ...
+
     def find_active_by_fingerprint(self, fingerprint: str) -> Optional[BossReport]: ...
 
 
@@ -234,6 +236,20 @@ class PostgresAuditStore:
                 row = cur.fetchone()
                 return _row_to_report(row) if row else None
 
+    def list_incidents(self, limit: int = 20) -> list[BossReport]:
+        self._ensure_ready()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT * FROM audit.incident_runs
+                    ORDER BY updated_at DESC
+                    LIMIT %s
+                    """,
+                    (max(1, limit),),
+                )
+                return [_row_to_report(row) for row in cur.fetchall()]
+
     def find_active_by_fingerprint(self, fingerprint: str) -> Optional[BossReport]:
         if not fingerprint:
             return None
@@ -283,6 +299,10 @@ class InMemoryAuditStore:
     def get_incident_by_thread(self, thread_id: str) -> Optional[BossReport]:
         found = self.runs.get(thread_id)
         return found.model_copy(deep=True) if found else None
+
+    def list_incidents(self, limit: int = 20) -> list[BossReport]:
+        items = list(reversed(list(self.runs.values())))[: max(1, limit)]
+        return [item.model_copy(deep=True) for item in items]
 
     def find_active_by_fingerprint(self, fingerprint: str) -> Optional[BossReport]:
         if not fingerprint:

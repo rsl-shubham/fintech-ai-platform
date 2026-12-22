@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import threading
 import uuid
-from typing import Optional, Protocol, runtime_checkable
+from typing import Any, Optional, Protocol, runtime_checkable
 
+from boss.config import BossConfig
 from boss.models import (
     AlertmanagerAlert,
     AlertmanagerWebhookPayload,
     IncidentInput,
     InvestigatorResult,
+    KnowledgeCitation,
     KnowledgeResult,
+    KnowledgeStep,
 )
 
 CORE_SERVICES = ("payment-service", "ledger-service", "clearing-service")
@@ -51,10 +55,119 @@ class KnowledgePort(Protocol):
         query: str,
         alert_name: Optional[str] = None,
         service: Optional[str] = None,
-        top_k: int = 5,
     ) -> KnowledgeResult:
         """Search runbooks and compliance docs for relevant mitigation steps."""
         ...
+
+
+class RealInvestigatorAdapter:
+    """Adapter wrapping ai-sre-agent/investigator/agent.py."""
+
+    def __init__(self, mode: str = "deterministic") -> None:
+        self._mode = mode if mode in {"deterministic", "llm"} else "deterministic"
+
+    def investigate(
+        self,
+        alert_name: Optional[str] = None,
+        service: Optional[str] = None,
+        query_hint: str = "",
+        minutes: int = 15,
+    ) -> InvestigatorResult:
+        from investigator.agent import investigate as run_deterministic
+        from investigator.agent import investigate_with_llm
+
+        if self._mode == "llm":
+            report = investigate_with_llm(
+                alert_name=alert_name,
+                service=service,
+                query_hint=query_hint,
+                minutes=minutes,
+            )
+        else:
+            report = run_deterministic(
+                alert_name=alert_name,
+                service=service,
+                query_hint=query_hint,
+                minutes=minutes,
+            )
+        return InvestigatorResult.model_validate(report.model_dump())
+
+
+class RealKnowledgeAdapter:
+    """Thread-safe singleton adapter wrapping ai-sre-agent/knowledge/agent.py."""
+
+    def __init__(self, knowledge_agent: Optional[Any] = None) -> None:
+        self._agent = knowledge_agent
+        self._lock = threading.Lock()
+
+    def _get_agent(self) -> Any:
+        if self._agent is None:
+            with self._lock:
+                if self._agent is None:
+                    from knowledge.agent import KnowledgeAgent
+
+                    self._agent = KnowledgeAgent()
+        return self._agent
+
+    def search(
+        self,
+        query: str,
+        alert_name: Optional[str] = None,
+        service: Optional[str] = None,
+    ) -> KnowledgeResult:
+        report = self._get_agent().answer(
+            question=query,
+            alert_name=alert_name,
+            service=service,
+        )
+        return KnowledgeResult(
+            agent_name=report.agent_name,
+            answered_at=report.answered_at,
+            query=report.question,
+            alert_name=report.alert_name,
+            service=report.service,
+            answer_found=report.answer_found,
+            summary=report.summary,
+            recommended_steps=[
+                KnowledgeStep(
+                    instruction=step.instruction,
+                    command=step.command,
+                    command_verified=step.command_verified,
+                    command_adapted=step.command_adapted,
+                    needs_approval=step.needs_approval,
+                    citations=[
+                        KnowledgeCitation(source=c.source, section=c.section)
+                        for c in step.citations
+                    ],
+                )
+                for step in report.recommended_steps
+            ],
+            citations=[
+                KnowledgeCitation(source=c.source, section=c.section)
+                for c in report.citations
+            ],
+            missing_information=report.missing_information,
+            documents_used=list(report.documents_used),
+            warnings=list(report.warnings),
+            errors=dict(report.errors),
+            llm_model=report.llm_model,
+        )
+
+
+def create_default_adapters(
+    cfg: BossConfig,
+    use_placeholders: Optional[bool] = None,
+) -> tuple[InvestigatorPort, KnowledgePort]:
+    """Create either static placeholder adapters or real Investigator + Knowledge adapters."""
+    from boss.placeholders import StaticMockInvestigator, StaticMockKnowledge
+
+    placeholders = cfg.use_placeholders if use_placeholders is None else use_placeholders
+    if placeholders:
+        return StaticMockInvestigator(), StaticMockKnowledge()
+    return (
+        RealInvestigatorAdapter(mode=cfg.investigator_mode),
+        RealKnowledgeAdapter(),
+    )
 
 
 def resolve_service(

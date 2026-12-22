@@ -22,6 +22,8 @@ _ENV_KEYS = (
     "BOSS_MEDIUM_CONFIDENCE_THRESHOLD",
     "BOSS_MAX_CRITIC_ROUNDS",
     "BOSS_MAX_FOLLOW_UP_ROUNDS",
+    "BOSS_INVESTIGATOR_MODE",
+    "BOSS_USE_PLACEHOLDERS",
     "BOSS_LLM_PROVIDER",
     "BOSS_LLM_MODEL",
     "GROQ_API_KEY",
@@ -48,6 +50,8 @@ def test_load_boss_config_defaults(monkeypatch, tmp_path: Path) -> None:
     assert cfg.high_confidence_threshold == 0.85
     assert cfg.medium_confidence_threshold == 0.60
     assert cfg.max_critic_rounds == 3
+    assert cfg.investigator_mode == "deterministic"
+    assert cfg.use_placeholders is False
     assert cfg.llm_provider is None
 
 
