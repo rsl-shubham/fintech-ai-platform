@@ -118,10 +118,10 @@ def _safe_audit_write(
 
 def state_to_report(state: dict[str, Any], status_override: Optional[str] = None) -> BossReport:
     """Convert raw LangGraph BossState into a typed BossReport."""
-    inv_raw = state.get("investigator_result")
-    know_raw = state.get("knowledge_result")
-    diag_raw = state.get("diagnosis")
-    dec_raw = state.get("human_decision")
+    investigator_data = state.get("investigator_result")
+    knowledge_data = state.get("knowledge_result")
+    diagnosis_data = state.get("diagnosis")
+    decision_data = state.get("human_decision")
     band = state.get("confidence_band") or "low"
     routing = state.get("routing_action") or "escalate_to_human"
     status = status_override or state.get("status") or "awaiting_approval"
@@ -130,15 +130,15 @@ def state_to_report(state: dict[str, Any], status_override: Optional[str] = None
         thread_id=state["thread_id"],
         status=status,  # type: ignore[arg-type]
         incident=IncidentInput.model_validate(state["incident"]),
-        investigator_result=InvestigatorResult.model_validate(inv_raw) if inv_raw else None,
-        knowledge_result=KnowledgeResult.model_validate(know_raw) if know_raw else None,
-        diagnosis=DiagnosisDraft.model_validate(diag_raw) if diag_raw else None,
+        investigator_result=InvestigatorResult.model_validate(investigator_data) if investigator_data else None,
+        knowledge_result=KnowledgeResult.model_validate(knowledge_data) if knowledge_data else None,
+        diagnosis=DiagnosisDraft.model_validate(diagnosis_data) if diagnosis_data else None,
         confidence_score=float(state.get("confidence_score") or 0.0),
         confidence_band=band,  # type: ignore[arg-type]
         routing_action=routing,  # type: ignore[arg-type]
         critic_rounds=int(state.get("round_number") or 0),
         critic_history=list(state.get("critic_history") or []),
-        human_decision=HumanDecision.model_validate(dec_raw) if dec_raw else None,
+        human_decision=HumanDecision.model_validate(decision_data) if decision_data else None,
         errors=dict(state.get("errors") or {}),
         created_at=state.get("created_at") or _now_iso(),
         updated_at=state.get("updated_at") or _now_iso(),
@@ -164,83 +164,83 @@ def build_boss_graph(
     saver = checkpointer or MemorySaver()
 
     def normalize_incident(state: BossState) -> dict[str, Any]:
-        inc = IncidentInput.model_validate(state["incident"])
-        if not inc.service:
-            inc.service = resolve_service(
-                alert_name=inc.alert_name,
-                labels=inc.raw_alert.get("labels", {}) if isinstance(inc.raw_alert, dict) else {},
-                text_hint=inc.query_hint,
+        incident = IncidentInput.model_validate(state["incident"])
+        if not incident.service:
+            incident.service = resolve_service(
+                alert_name=incident.alert_name,
+                labels=incident.raw_alert.get("labels", {}) if isinstance(incident.raw_alert, dict) else {},
+                text_hint=incident.query_hint,
             )
-        inv_hint = state.get("investigator_query_hint") or inc.query_hint or (inc.alert_name or "")
-        know_query = state.get("knowledge_query") or " ".join(
-            part for part in (inc.alert_name or "", inc.service or "", inc.query_hint) if part
+        investigator_hint = state.get("investigator_query_hint") or incident.query_hint or (incident.alert_name or "")
+        knowledge_query = state.get("knowledge_query") or " ".join(
+            part for part in (incident.alert_name or "", incident.service or "", incident.query_hint) if part
         ).strip()
         return {
-            "incident": inc.model_dump(),
-            "investigator_query_hint": inv_hint,
-            "knowledge_query": know_query or "fintech incident triage",
+            "incident": incident.model_dump(),
+            "investigator_query_hint": investigator_hint,
+            "knowledge_query": knowledge_query or "fintech incident triage",
             "updated_at": _now_iso(),
         }
 
     def dispatch_agents(state: BossState) -> dict[str, Any]:
-        inc = IncidentInput.model_validate(state["incident"])
+        incident = IncidentInput.model_validate(state["incident"])
         errors = dict(state.get("errors") or {})
         errors.pop("investigator", None)
         errors.pop("knowledge", None)
 
         def _call_investigator() -> Optional[InvestigatorResult]:
             return inv_port.investigate(
-                alert_name=inc.alert_name,
-                service=inc.service,
+                alert_name=incident.alert_name,
+                service=incident.service,
                 query_hint=state["investigator_query_hint"],
             )
 
         def _call_knowledge() -> Optional[KnowledgeResult]:
             return know_port.search(
                 query=state["knowledge_query"],
-                alert_name=inc.alert_name,
-                service=inc.service,
+                alert_name=incident.alert_name,
+                service=incident.service,
             )
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            fut_inv = pool.submit(_call_investigator)
-            fut_know = pool.submit(_call_knowledge)
+            investigator_future = pool.submit(_call_investigator)
+            knowledge_future = pool.submit(_call_knowledge)
 
-            inv_res: Optional[InvestigatorResult] = None
-            know_res: Optional[KnowledgeResult] = None
+            investigator_result: Optional[InvestigatorResult] = None
+            knowledge_result: Optional[KnowledgeResult] = None
 
             try:
-                inv_res = fut_inv.result()
-                if inv_res and inv_res.errors:
-                    errors["investigator"] = json.dumps(inv_res.errors, default=str)
+                investigator_result = investigator_future.result()
+                if investigator_result and investigator_result.errors:
+                    errors["investigator"] = json.dumps(investigator_result.errors, default=str)
             except Exception as exc:
                 errors["investigator"] = f"{type(exc).__name__}: {exc}"
 
             try:
-                know_res = fut_know.result()
-                if know_res and know_res.errors:
-                    errors["knowledge"] = json.dumps(know_res.errors, default=str)
+                knowledge_result = knowledge_future.result()
+                if knowledge_result and knowledge_result.errors:
+                    errors["knowledge"] = json.dumps(knowledge_result.errors, default=str)
             except Exception as exc:
                 errors["knowledge"] = f"{type(exc).__name__}: {exc}"
 
         return {
-            "investigator_result": inv_res.model_dump() if inv_res else None,
-            "knowledge_result": know_res.model_dump() if know_res else None,
+            "investigator_result": investigator_result.model_dump() if investigator_result else None,
+            "knowledge_result": knowledge_result.model_dump() if knowledge_result else None,
             "errors": errors,
             "updated_at": _now_iso(),
         }
 
     def synthesize_and_score(state: BossState) -> dict[str, Any]:
-        inc = IncidentInput.model_validate(state["incident"])
-        inv_res = InvestigatorResult.model_validate(state["investigator_result"]) if state.get("investigator_result") else None
-        know_res = KnowledgeResult.model_validate(state["knowledge_result"]) if state.get("knowledge_result") else None
+        incident = IncidentInput.model_validate(state["incident"])
+        investigator_result = InvestigatorResult.model_validate(state["investigator_result"]) if state.get("investigator_result") else None
+        knowledge_result = KnowledgeResult.model_validate(state["knowledge_result"]) if state.get("knowledge_result") else None
         errors = dict(state.get("errors") or {})
 
         payload = {
-            "incident": inc.model_dump(exclude={"raw_alert"}),
+            "incident": incident.model_dump(exclude={"raw_alert"}),
             "round_number": state["round_number"],
-            "investigator_result": inv_res.model_dump() if inv_res else None,
-            "knowledge_result": know_res.model_dump() if know_res else None,
+            "investigator_result": investigator_result.model_dump() if investigator_result else None,
+            "knowledge_result": knowledge_result.model_dump() if knowledge_result else None,
             "critic_history": state.get("critic_history") or [],
             "agent_errors": errors,
         }
@@ -255,8 +255,8 @@ def build_boss_graph(
         ]
         diagnosis = invoke_structured_llm(model, messages, DiagnosisDraft)
         score, band, routing = compute_confidence(
-            investigator_result=inv_res,
-            knowledge_result=know_res,
+            investigator_result=investigator_result,
+            knowledge_result=knowledge_result,
             diagnosis=diagnosis,
             agent_errors=errors,
             cfg=config,
@@ -278,17 +278,17 @@ def build_boss_graph(
         return "prepare_approval"
 
     def critic_review(state: BossState) -> dict[str, Any]:
-        inc = IncidentInput.model_validate(state["incident"])
-        inv_res = InvestigatorResult.model_validate(state["investigator_result"]) if state.get("investigator_result") else None
-        know_res = KnowledgeResult.model_validate(state["knowledge_result"]) if state.get("knowledge_result") else None
-        diag = DiagnosisDraft.model_validate(state["diagnosis"])
+        incident = IncidentInput.model_validate(state["incident"])
+        investigator_result = InvestigatorResult.model_validate(state["investigator_result"]) if state.get("investigator_result") else None
+        knowledge_result = KnowledgeResult.model_validate(state["knowledge_result"]) if state.get("knowledge_result") else None
+        diagnosis = DiagnosisDraft.model_validate(state["diagnosis"])
 
         evaluation = evaluate_with_critic(
             llm=model,
-            incident=inc,
-            investigator_result=inv_res,
-            knowledge_result=know_res,
-            diagnosis=diag,
+            incident=incident,
+            investigator_result=investigator_result,
+            knowledge_result=knowledge_result,
+            diagnosis=diagnosis,
             current_investigator_hint=state["investigator_query_hint"],
             current_knowledge_query=state["knowledge_query"],
         )
@@ -339,7 +339,7 @@ def build_boss_graph(
 
     def human_approval_gate(state: BossState) -> dict[str, Any]:
         pending_report = state_to_report(state, status_override="awaiting_approval")
-        know_steps = (
+        knowledge_steps = (
             pending_report.knowledge_result.recommended_steps
             if pending_report.knowledge_result
             else []
@@ -353,9 +353,9 @@ def build_boss_graph(
                 "confidence_band": pending_report.confidence_band,
                 "routing_action": pending_report.routing_action,
                 "diagnosis": state.get("diagnosis"),
-                "needs_approval_steps": [s.instruction for s in know_steps if s.needs_approval],
+                "needs_approval_steps": [s.instruction for s in knowledge_steps if s.needs_approval],
                 "unverified_commands": [
-                    s.command for s in know_steps if s.command and s.command_verified is False
+                    s.command for s in knowledge_steps if s.command and s.command_verified is False
                 ],
             }
         )

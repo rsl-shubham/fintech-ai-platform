@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import uvicorn
@@ -39,6 +40,14 @@ class WebhookDispatchResponse(BaseModel):
     incidents: list[BossReport] = Field(default_factory=list)
 
 
+@dataclass
+class _PendingInvestigation:
+    """Share the first webhook request's result with requests for the same alert."""
+
+    finished: threading.Event = field(default_factory=threading.Event)
+    report: Optional[BossReport] = None
+
+
 def create_boss_app(
     coordinator: Optional[BossCoordinator] = None,
     cfg: Optional[BossConfig] = None,
@@ -46,74 +55,69 @@ def create_boss_app(
 ) -> FastAPI:
     """Create the FastAPI application exposing Boss webhooks and HITL endpoints."""
     config = cfg or load_boss_config()
-    coord = coordinator or BossCoordinator(
+    incident_coordinator = coordinator or BossCoordinator(
         cfg=config,
         use_memory_checkpointer=use_memory_checkpointer,
     )
 
     app = FastAPI(title="Fintech AI SRE Boss Agent", version="0.1.0")
-    app.state.coordinator = coord
-    fp_lock = threading.Lock()
-    in_flight: dict[str, tuple[threading.Event, list[BossReport]]] = {}
+    app.state.coordinator = incident_coordinator
+    fingerprint_lock = threading.Lock()
+    in_flight: dict[str, _PendingInvestigation] = {}
 
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "agent": "boss",
-            "port": coord.cfg.server_port,
+            "port": incident_coordinator.cfg.server_port,
         }
 
-    def _run_or_deduplicate(inc: IncidentInput) -> tuple[BossReport, bool]:
+    def _run_or_deduplicate(incident: IncidentInput) -> tuple[BossReport, bool]:
         """Run an incident or wait/reuse an active or in-flight run with the same fingerprint.
 
         Returns (report, was_deduplicated).
         """
-        fp = inc.fingerprint
-        if not fp:
-            return coord.run_incident(inc), False
+        fingerprint = incident.fingerprint
+        if not fingerprint:
+            return incident_coordinator.run_incident(incident), False
 
-        wait_entry: Optional[tuple[threading.Event, list[BossReport]]] = None
-        own_entry: Optional[tuple[threading.Event, list[BossReport]]] = None
-
-        with fp_lock:
-            existing = coord.audit_store.find_active_by_fingerprint(fp)
+        with fingerprint_lock:
+            existing = incident_coordinator.audit_store.find_active_by_fingerprint(fingerprint)
             if existing is not None:
                 return existing, True
-            if fp in in_flight:
-                wait_entry = in_flight[fp]
-            else:
-                own_entry = (threading.Event(), [])
-                in_flight[fp] = own_entry
+            pending = in_flight.get(fingerprint)
+            is_first_request = pending is None
+            if pending is None:
+                pending = _PendingInvestigation()
+                in_flight[fingerprint] = pending
 
-        if wait_entry is not None:
-            event, holder = wait_entry
-            event.wait(timeout=max(10.0, coord.cfg.request_timeout_seconds * 6))
-            if holder:
-                return holder[0], True
-            existing = coord.audit_store.find_active_by_fingerprint(fp)
+        if not is_first_request:
+            timeout = max(10.0, incident_coordinator.cfg.request_timeout_seconds * 6)
+            pending.finished.wait(timeout=timeout)
+            if pending.report is not None:
+                return pending.report, True
+            existing = incident_coordinator.audit_store.find_active_by_fingerprint(fingerprint)
             if existing is not None:
                 return existing, True
-            return coord.run_incident(inc), False
+            return incident_coordinator.run_incident(incident), False
 
-        assert own_entry is not None
-        event, holder = own_entry
         try:
-            report = coord.run_incident(inc)
-            holder.append(report)
+            report = incident_coordinator.run_incident(incident)
+            pending.report = report
             return report, False
         finally:
-            with fp_lock:
-                in_flight.pop(fp, None)
-            event.set()
+            with fingerprint_lock:
+                in_flight.pop(fingerprint, None)
+            pending.finished.set()
 
     def _handle_alertmanager(payload: AlertmanagerWebhookPayload) -> WebhookDispatchResponse:
         firing, resolved = alertmanager_to_incidents(payload)
         for alert in resolved:
             if alert.fingerprint:
-                existing = coord.audit_store.find_active_by_fingerprint(alert.fingerprint)
+                existing = incident_coordinator.audit_store.find_active_by_fingerprint(alert.fingerprint)
                 if existing is not None:
-                    coord.audit_store.append_incident_event(
+                    incident_coordinator.audit_store.append_incident_event(
                         existing.thread_id,
                         event_type="alert_resolved_notification",
                         actor="alertmanager",
@@ -124,10 +128,10 @@ def create_boss_app(
         triggered = 0
         deduplicated = 0
 
-        for inc in firing:
-            report, was_dedup = _run_or_deduplicate(inc)
+        for incident in firing:
+            report, was_deduplicated = _run_or_deduplicate(incident)
             reports.append(report)
-            if was_dedup:
+            if was_deduplicated:
                 deduplicated += 1
             else:
                 triggered += 1
@@ -149,31 +153,31 @@ def create_boss_app(
         return _handle_alertmanager(payload)
 
     @app.post("/incidents", response_model=BossReport)
-    def create_incident(req: AdHocIncidentRequest) -> BossReport:
-        inc = IncidentInput(
-            thread_id=req.thread_id or f"inc-{uuid.uuid4().hex[:12]}",
+    def create_incident(request: AdHocIncidentRequest) -> BossReport:
+        incident = IncidentInput(
+            thread_id=request.thread_id or f"inc-{uuid.uuid4().hex[:12]}",
             source="api",
-            alert_name=req.alert_name,
-            service=req.service,
-            severity=req.severity,
-            query_hint=req.query_hint,
+            alert_name=request.alert_name,
+            service=request.service,
+            severity=request.severity,
+            query_hint=request.query_hint,
         )
-        return coord.run_incident(inc)
+        return incident_coordinator.run_incident(incident)
 
     @app.get("/incidents", response_model=list[BossReport])
     def list_incidents(limit: int = 20) -> list[BossReport]:
-        return coord.list_incidents(limit=limit)
+        return incident_coordinator.list_incidents(limit=limit)
 
     @app.get("/incidents/{thread_id}", response_model=BossReport)
     def get_incident(thread_id: str) -> BossReport:
-        report = coord.get_incident(thread_id)
+        report = incident_coordinator.get_incident(thread_id)
         if report is None:
             raise HTTPException(status_code=404, detail=f"Incident '{thread_id}' not found.")
         return report
 
     @app.post("/incidents/{thread_id}/decision", response_model=BossReport)
     def submit_decision(thread_id: str, decision: HumanDecision) -> BossReport:
-        existing = coord.get_incident(thread_id)
+        existing = incident_coordinator.get_incident(thread_id)
         if existing is None:
             raise HTTPException(status_code=404, detail=f"Incident '{thread_id}' not found.")
         if existing.status in {"approved", "rejected", "completed"}:
@@ -181,7 +185,7 @@ def create_boss_app(
                 status_code=409,
                 detail=f"Incident '{thread_id}' is already finalized with status '{existing.status}'.",
             )
-        return coord.resume_incident(thread_id, decision)
+        return incident_coordinator.resume_incident(thread_id, decision)
 
     return app
 

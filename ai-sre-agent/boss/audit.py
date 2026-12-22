@@ -142,8 +142,8 @@ class PostgresAuditStore:
     def ensure_audit_schema(self) -> None:
         """Create audit.incident_runs and audit.incident_events if absent."""
         with self._connect() as conn:
-            with conn.cursor() as cur:
-                cur.execute(_AUDIT_DDL)
+            with conn.cursor() as cursor:
+                cursor.execute(_AUDIT_DDL)
         self._schema_ready = True
 
     def _ensure_ready(self) -> None:
@@ -156,8 +156,8 @@ class PostgresAuditStore:
         created_at = report.created_at or now_iso
         updated_at = report.updated_at or now_iso
         with self._connect() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
+            with conn.cursor() as cursor:
+                cursor.execute(
                     """
                     INSERT INTO audit.incident_runs (
                         thread_id, fingerprint, alert_name, service, severity, status,
@@ -216,8 +216,8 @@ class PostgresAuditStore:
     ) -> None:
         self._ensure_ready()
         with self._connect() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
+            with conn.cursor() as cursor:
+                cursor.execute(
                     """
                     INSERT INTO audit.incident_events (thread_id, event_type, actor, payload_json)
                     VALUES (%s, %s, %s, %s::jsonb)
@@ -228,19 +228,19 @@ class PostgresAuditStore:
     def get_incident_by_thread(self, thread_id: str) -> Optional[BossReport]:
         self._ensure_ready()
         with self._connect() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
+            with conn.cursor() as cursor:
+                cursor.execute(
                     "SELECT * FROM audit.incident_runs WHERE thread_id = %s",
                     (thread_id,),
                 )
-                row = cur.fetchone()
+                row = cursor.fetchone()
                 return _row_to_report(row) if row else None
 
     def list_incidents(self, limit: int = 20) -> list[BossReport]:
         self._ensure_ready()
         with self._connect() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
+            with conn.cursor() as cursor:
+                cursor.execute(
                     """
                     SELECT * FROM audit.incident_runs
                     ORDER BY updated_at DESC
@@ -248,15 +248,15 @@ class PostgresAuditStore:
                     """,
                     (max(1, limit),),
                 )
-                return [_row_to_report(row) for row in cur.fetchall()]
+                return [_row_to_report(row) for row in cursor.fetchall()]
 
     def find_active_by_fingerprint(self, fingerprint: str) -> Optional[BossReport]:
         if not fingerprint:
             return None
         self._ensure_ready()
         with self._connect() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
+            with conn.cursor() as cursor:
+                cursor.execute(
                     """
                     SELECT * FROM audit.incident_runs
                     WHERE fingerprint = %s AND status = 'awaiting_approval'
@@ -265,7 +265,7 @@ class PostgresAuditStore:
                     """,
                     (fingerprint,),
                 )
-                row = cur.fetchone()
+                row = cursor.fetchone()
                 return _row_to_report(row) if row else None
 
 

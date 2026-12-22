@@ -60,12 +60,12 @@ def run_readonly_query(
     """Validate and execute a read-only SQL query, returning rows as dictionaries."""
     clean_sql = validate_readonly_sql(sql)
     with get_readonly_connection(cfg) as conn:
-        with conn.cursor() as cur:
+        with conn.cursor() as cursor:
             if params:
-                cur.execute(clean_sql, params)
+                cursor.execute(clean_sql, params)
             else:
-                cur.execute(clean_sql)
-            return list(cur.fetchall())
+                cursor.execute(clean_sql)
+            return list(cursor.fetchall())
 
 
 def get_db_connection_activity(

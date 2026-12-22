@@ -82,8 +82,10 @@ class KnowledgeConfig:
     readonly_user: str
     readonly_password: str = field(repr=False)
     statement_timeout_ms: int = 5000     # a search that takes longer is cancelled
+    llm_provider: str = "gemini"
     llm_model: str = DEFAULT_LLM_MODEL
-    gemini_api_key: Optional[str] = field(default=None, repr=False)   # only needed for answers, not for search
+    openai_api_key: Optional[str] = field(default=None, repr=False)
+    gemini_api_key: Optional[str] = field(default=None, repr=False)
 
 
 def _required(name: str, env_file: Path) -> str:
@@ -114,6 +116,8 @@ def load_knowledge_config(env_file: Optional[Path] = None) -> KnowledgeConfig:
         admin_password=_required("POSTGRES_PASSWORD", target),
         readonly_user=os.getenv("SRE_READONLY_USER", "sre_readonly"),
         readonly_password=_required("SRE_READONLY_PASSWORD", target),
+        llm_provider=(os.getenv("KNOWLEDGE_LLM_PROVIDER") or "auto").strip().lower(),
         llm_model=os.getenv("KNOWLEDGE_LLM_MODEL") or DEFAULT_LLM_MODEL,
+        openai_api_key=os.getenv("OPENAI_API_KEY") or None,
         gemini_api_key=os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or None,
     )

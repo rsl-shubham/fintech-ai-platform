@@ -52,12 +52,12 @@ public class PaymentServiceClient {
 
     public MerchantRiskSummary fetchMerchantProfile(String merchantCode, String correlationId) {
         try {
-            RestClient.RequestHeadersSpec<?> spec = restClient.get()
+            RestClient.RequestHeadersSpec<?> request = restClient.get()
                     .uri("/api/v1/merchants/{merchantCode}", merchantCode);
             if (correlationId != null && !correlationId.isBlank()) {
-                spec = spec.header("X-Correlation-Id", correlationId);
+                request = request.header("X-Correlation-Id", correlationId);
             }
-            MerchantRiskSummary summary = spec.retrieve().body(MerchantRiskSummary.class);
+            MerchantRiskSummary summary = request.retrieve().body(MerchantRiskSummary.class);
             meterRegistry.counter("fintech.downstream.calls.total", "target", "payment-service", "status", "ok")
                     .increment();
             return summary;

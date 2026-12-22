@@ -1,6 +1,6 @@
 # Boss Agent
 
-The **Boss Agent** (`ai-sre-agent/boss/`) is the central coordinator for incident triage. When an alert fires or an engineer pastes an error log, Boss calls the **Investigator Agent** and **Knowledge Agent** in parallel, combines their findings with an LLM, scores how confident it is, and pauses for human approval before anything is acted on.
+The **Boss Agent** (`ai-sre-agent/boss/`) is the central coordinator for incident triage. When an alert fires or an engineer pastes an error log, Boss calls the **Investigator Agent** and **Knowledge Agent** in parallel, combines their findings with an LLM, scores how confident it is, and pauses for an engineer to approve the plan, reject it, or ask a follow-up question. Approval records the decision. The engineer carries out any repair.
 
 ---
 
@@ -27,7 +27,7 @@ boss/agent.py (LangGraph StateGraph + Redis Checkpointer)
 
 ### Real Agents vs. Placeholders
 - By default (`BOSS_USE_PLACEHOLDERS=false`), Boss uses `RealInvestigatorAdapter` (calling `investigator.agent`) and `RealKnowledgeAdapter` (reusing one `KnowledgeAgent` instance so the embedding model loads only once).
-- For offline demos or tests without live services, pass `--placeholders` on the CLI or set `BOSS_USE_PLACEHOLDERS=true` to use `StaticMockInvestigator` and `StaticMockKnowledge`.
+- For demos with sample evidence, pass `--placeholders` on the CLI or set `BOSS_USE_PLACEHOLDERS=true` to use `StaticMockInvestigator` and `StaticMockKnowledge`.
 
 ---
 
@@ -85,7 +85,7 @@ pytest tests/boss -v
 # Run a single triage from the terminal (uses live Redis, Postgres, and real agents)
 python -m boss.agent --alert Iso20022RejectionSpike --service clearing-service
 
-# Run offline with static placeholders and in-memory state (no Docker needed)
+# Use sample evidence and in-memory state. Boss still calls the configured language model.
 python -m boss.agent --alert ServiceDown --service payment-service --memory --placeholders
 
 # Start the FastAPI server (:8090) and Streamlit dashboard (:8501)

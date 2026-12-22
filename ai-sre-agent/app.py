@@ -22,36 +22,34 @@ ALERT_OPTIONS = (
 SERVICE_OPTIONS = ("", "payment-service", "ledger-service", "clearing-service")
 
 
-def _api_get(path: str, params: Optional[dict[str, Any]] = None) -> tuple[Optional[Any], Optional[str]]:
+def _request_json(
+    method: str,
+    path: str,
+    *,
+    params: Optional[dict[str, Any]] = None,
+    payload: Optional[dict[str, Any]] = None,
+) -> tuple[Optional[Any], Optional[str]]:
+    """Return the Boss response or an error to display. Investigations can take longer than reads."""
+    timeout = 60.0 if method == "POST" else 15.0
     try:
-        with httpx.Client(timeout=15.0) as client:
-            resp = client.get(f"{BOSS_API_URL}{path}", params=params)
-            resp.raise_for_status()
-            return resp.json(), None
-    except Exception as exc:
-        return None, str(exc)
+        with httpx.Client(timeout=timeout) as client:
+            response = client.request(method, f"{BOSS_API_URL}{path}", params=params, json=payload)
+            response.raise_for_status()
+            return response.json(), None
+    except (httpx.HTTPError, ValueError) as error:
+        return None, str(error)
 
 
-def _api_post(path: str, payload: dict[str, Any]) -> tuple[Optional[Any], Optional[str]]:
-    try:
-        with httpx.Client(timeout=60.0) as client:
-            resp = client.post(f"{BOSS_API_URL}{path}", json=payload)
-            resp.raise_for_status()
-            return resp.json(), None
-    except Exception as exc:
-        return None, str(exc)
-
-
-def _render_knowledge_section(know: dict[str, Any]) -> None:
-    st.markdown(f"**Answer found:** `{know.get('answer_found', False)}`")
-    if know.get("summary"):
-        st.write(know["summary"])
-    if know.get("missing_information"):
-        st.warning(f"Missing information: {know['missing_information']}")
-    for warn in know.get("warnings") or []:
+def _render_knowledge_section(knowledge: dict[str, Any]) -> None:
+    st.markdown(f"**Answer found:** `{knowledge.get('answer_found', False)}`")
+    if knowledge.get("summary"):
+        st.write(knowledge["summary"])
+    if knowledge.get("missing_information"):
+        st.warning(f"Missing information: {knowledge['missing_information']}")
+    for warn in knowledge.get("warnings") or []:
         st.warning(warn)
 
-    steps = know.get("recommended_steps") or []
+    steps = knowledge.get("recommended_steps") or []
     for idx, step in enumerate(steps, start=1):
         badges: list[str] = []
         if step.get("needs_approval"):
@@ -65,9 +63,9 @@ def _render_knowledge_section(know: dict[str, Any]) -> None:
         st.markdown(f"{idx}. {step.get('instruction', '')}{badge_str}")
         if step.get("command"):
             st.code(step["command"], language="bash")
-        cits = step.get("citations") or []
-        if cits:
-            st.caption("Sources: " + "; ".join(f"{c['source']} / {c['section']}" for c in cits))
+        citations = step.get("citations") or []
+        if citations:
+            st.caption("Sources: " + "; ".join(f"{c['source']} / {c['section']}" for c in citations))
 
 
 def main() -> None:
@@ -76,11 +74,11 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Boss Server")
-        health, health_err = _api_get("/health")
+        health, health_error = _request_json("GET", "/health")
         if health:
             st.success(f"Online ({BOSS_API_URL})")
         else:
-            st.error(f"Offline ({BOSS_API_URL}): {health_err}")
+            st.error(f"Offline ({BOSS_API_URL}): {health_error}")
 
         st.divider()
         st.subheader("New Ad-Hoc Investigation")
@@ -100,7 +98,7 @@ def main() -> None:
                 "service": service or None,
                 "query_hint": query_hint,
             }
-            created, err = _api_post("/incidents", payload)
+            created, err = _request_json("POST", "/incidents", payload=payload)
             if err:
                 st.error(f"Failed to start incident: {err}")
             elif created:
@@ -109,77 +107,77 @@ def main() -> None:
 
         st.divider()
         st.subheader("Recent Incidents")
-        incidents, list_err = _api_get("/incidents", params={"limit": 20})
-        if list_err:
-            st.caption(f"Could not load incidents: {list_err}")
+        incidents, list_error = _request_json("GET", "/incidents", params={"limit": 20})
+        if list_error:
+            st.caption(f"Could not load incidents: {list_error}")
         elif not incidents:
             st.caption("No incidents recorded yet.")
         else:
             for item in incidents:
-                tid = item["thread_id"]
-                inc = item.get("incident") or {}
-                label = f"[{item['status']}] {inc.get('alert_name') or 'ad-hoc'} ({inc.get('service') or 'all'})"
-                if st.button(label, key=f"sel_{tid}", use_container_width=True):
-                    st.session_state["selected_thread_id"] = tid
+                incident_id = item["thread_id"]
+                incident = item.get("incident") or {}
+                label = f"[{item['status']}] {incident.get('alert_name') or 'ad-hoc'} ({incident.get('service') or 'all'})"
+                if st.button(label, key=f"sel_{incident_id}", use_container_width=True):
+                    st.session_state["selected_thread_id"] = incident_id
 
     thread_id = st.session_state.get("selected_thread_id")
     if not thread_id:
         st.info("Select an incident from the sidebar or start a new investigation.")
         return
 
-    report, err = _api_get(f"/incidents/{thread_id}")
+    report, err = _request_json("GET", f"/incidents/{thread_id}")
     if err or not report:
         st.error(f"Failed to load incident `{thread_id}`: {err}")
         return
 
-    inc = report.get("incident") or {}
+    incident = report.get("incident") or {}
     st.subheader(
-        f"Incident `{thread_id}` — {inc.get('alert_name') or 'Ad-Hoc'} "
-        f"({inc.get('service') or 'unknown service'})"
+        f"Incident `{thread_id}` — {incident.get('alert_name') or 'Ad-Hoc'} "
+        f"({incident.get('service') or 'unknown service'})"
     )
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Status", report.get("status", "unknown"))
-    c2.metric("Confidence", f"{report.get('confidence_score', 0.0):.2f} ({report.get('confidence_band', 'low')})")
-    c3.metric("Routing", report.get("routing_action", ""))
-    c4.metric("Critic Rounds", report.get("critic_rounds", 0))
+    status_column, confidence_column, routing_column, rounds_column = st.columns(4)
+    status_column.metric("Status", report.get("status", "unknown"))
+    confidence_column.metric("Confidence", f"{report.get('confidence_score', 0.0):.2f} ({report.get('confidence_band', 'low')})")
+    routing_column.metric("Routing", report.get("routing_action", ""))
+    rounds_column.metric("Critic Rounds", report.get("critic_rounds", 0))
 
     if report.get("errors"):
         st.error(f"Agent / Persistence Errors: {report['errors']}")
 
-    diag = report.get("diagnosis") or {}
-    if diag:
+    diagnosis = report.get("diagnosis") or {}
+    if diagnosis:
         st.markdown("### Diagnosis & Recommended Plan")
-        st.markdown(f"**Root Cause:** {diag.get('root_cause', '')}")
-        st.markdown(f"**Summary:** {diag.get('summary', '')}")
-        st.markdown(f"**Financial Impact:** {diag.get('financial_impact', 'None detected')}")
-        if diag.get("recommended_steps"):
+        st.markdown(f"**Root Cause:** {diagnosis.get('root_cause', '')}")
+        st.markdown(f"**Summary:** {diagnosis.get('summary', '')}")
+        st.markdown(f"**Financial Impact:** {diagnosis.get('financial_impact', 'None detected')}")
+        if diagnosis.get("recommended_steps"):
             st.markdown("**Steps:**")
-            for idx, step in enumerate(diag["recommended_steps"], start=1):
+            for idx, step in enumerate(diagnosis["recommended_steps"], start=1):
                 st.markdown(f"{idx}. {step}")
-        if diag.get("citations"):
-            st.caption("Citations: " + " | ".join(diag["citations"]))
-        if diag.get("evidence_gaps"):
-            st.warning("Evidence gaps: " + "; ".join(diag["evidence_gaps"]))
+        if diagnosis.get("citations"):
+            st.caption("Citations: " + " | ".join(diagnosis["citations"]))
+        if diagnosis.get("evidence_gaps"):
+            st.warning("Evidence gaps: " + "; ".join(diagnosis["evidence_gaps"]))
 
     col_inv, col_know = st.columns(2)
     with col_inv:
         with st.expander("Investigator Evidence (Live Infra)", expanded=True):
-            inv = report.get("investigator_result")
-            if not inv:
+            investigation = report.get("investigator_result")
+            if not investigation:
                 st.caption("No investigator data.")
             else:
-                st.write(inv.get("summary") or "")
-                for finding in inv.get("findings") or []:
+                st.write(investigation.get("summary") or "")
+                for finding in investigation.get("findings") or []:
                     st.markdown(f"- {finding}")
 
     with col_know:
         with st.expander("Knowledge Agent Guidance (Runbooks & Docs)", expanded=True):
-            know = report.get("knowledge_result")
-            if not know:
+            knowledge = report.get("knowledge_result")
+            if not knowledge:
                 st.caption("No knowledge data.")
             else:
-                _render_knowledge_section(know)
+                _render_knowledge_section(knowledge)
 
     if report.get("critic_history"):
         with st.expander("Critic Loop History", expanded=False):
@@ -191,47 +189,30 @@ def main() -> None:
         decided_by = st.text_input("Engineer", value="sre-engineer")
         comment = st.text_area("Comment / Follow-Up Query", placeholder="Approval note or follow-up question...")
 
-        b1, b2, b3 = st.columns(3)
-        if b1.button("Approve Fix", type="primary", use_container_width=True):
-            _, dec_err = _api_post(
-                f"/incidents/{thread_id}/decision",
-                {"decision": "approve", "comment": comment, "decided_by": decided_by},
-            )
-            if dec_err:
-                st.error(dec_err)
-            else:
-                st.rerun()
+        approve_column, reject_column, follow_up_column = st.columns(3)
+        decision = None
+        if approve_column.button("Approve Fix", type="primary", use_container_width=True):
+            decision = "approve"
+        if reject_column.button("Reject", use_container_width=True):
+            decision = "reject"
+        if follow_up_column.button("Ask Follow-Up", use_container_width=True):
+            decision = "follow_up"
 
-        if b2.button("Reject", use_container_width=True):
-            _, dec_err = _api_post(
-                f"/incidents/{thread_id}/decision",
-                {"decision": "reject", "comment": comment, "decided_by": decided_by},
-            )
-            if dec_err:
-                st.error(dec_err)
-            else:
-                st.rerun()
-
-        if b3.button("Ask Follow-Up", use_container_width=True):
-            _, dec_err = _api_post(
-                f"/incidents/{thread_id}/decision",
-                {
-                    "decision": "follow_up",
-                    "follow_up_query": comment,
-                    "comment": comment,
-                    "decided_by": decided_by,
-                },
-            )
-            if dec_err:
-                st.error(dec_err)
+        if decision:
+            payload = {"decision": decision, "comment": comment, "decided_by": decided_by}
+            if decision == "follow_up":
+                payload["follow_up_query"] = comment
+            _, decision_error = _request_json("POST", f"/incidents/{thread_id}/decision", payload=payload)
+            if decision_error:
+                st.error(decision_error)
             else:
                 st.rerun()
     else:
-        dec = report.get("human_decision")
-        if dec:
+        decision = report.get("human_decision")
+        if decision:
             st.info(
-                f"Decision recorded: **{dec.get('decision')}** by `{dec.get('decided_by')}`"
-                + (f" — {dec.get('comment')}" if dec.get("comment") else "")
+                f"Decision recorded: **{decision.get('decision')}** by `{decision.get('decided_by')}`"
+                + (f" — {decision.get('comment')}" if decision.get("comment") else "")
             )
 
 

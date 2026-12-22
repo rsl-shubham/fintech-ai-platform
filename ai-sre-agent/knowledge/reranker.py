@@ -1,6 +1,5 @@
 """
-Reranker — Topic 5
-Puts the search results in a better order.
+Reranker puts the search results in a better order.
 
 Hybrid search is fast, but it never reads the question and a chunk together.
 The reranker (a cross-encoder model) does exactly that, and gives each chunk a score
@@ -32,9 +31,9 @@ def load_reranker():
     from sentence_transformers import CrossEncoder
 
     print(f"Loading reranker model: {RERANKER_MODEL}")
-    start = time.time()
+    start = time.perf_counter()
     model = CrossEncoder(RERANKER_MODEL, max_length=RERANKER_MAX_TOKENS)
-    print(f"Reranker loaded in {time.time() - start:.1f}s")
+    print(f"Reranker loaded in {time.perf_counter() - start:.1f}s")
     return model
 
 

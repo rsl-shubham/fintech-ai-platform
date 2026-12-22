@@ -22,15 +22,6 @@ Welcome to the documentation for **Fintech AI Platform**. For setup, build, run,
 
 ---
 
-## TODO: Documentation Format & Maintenance Rules
+## Maintaining these guides
 
-> **For all developers and AI agents:** Follow these rules whenever you add a feature, service, or agent.
-
-1. **Keep the root `README.md` operational only:** Only include setup, build, run, test, inspect, and undeploy commands with 1–2 line explanations per command. Move architecture and design details into `docs/`.
-2. **Place service docs in `docs/services/<service-name>/README.md`:** Document responsibilities, architecture flow, database schemas, REST/Kafka interfaces, and configuration inside that service's own folder.
-3. **Place agent docs in `docs/<agent-name>-agent/README.md`:** Keep each agent's documentation isolated to its own folder (`docs/investigator-agent/`, `docs/knowledge-agent/`, `docs/boss-agent/`) so it only describes that agent.
-4. **Use small, clear sections with plain-language explanations:** Write in a natural flow and briefly explain domain or technical terms (for example, idempotency, double-entry ledger, PromQL, RAG) when introducing them.
-5. **Do not add project status trackers or session handoffs:** Update the actual service/agent documentation when work is completed rather than keeping separate status checklists.
-6. **TODO for upcoming updates:**
-   - [x] Fill out [Boss Agent Docs](boss-agent/README.md) once `ai-sre-agent/boss/` and `tests/boss/` are implemented.
-   - [ ] Update [Infrastructure & Observability](services/infrastructure/README.md) with the wired Alertmanager Boss webhook details.
+Keep build and startup instructions in the root README. Put API routes, events, configuration, and examples in the guide for the service or agent that owns them. Explain unfamiliar terms when they first appear.

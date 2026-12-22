@@ -38,13 +38,13 @@ def _get_json(
     return payload
 
 
-def _ns_to_iso(ts_ns: str) -> str:
+def _format_loki_timestamp(timestamp_ns: str) -> str:
     """Convert a Loki nanosecond epoch string to an ISO-8601 UTC timestamp."""
     try:
-        seconds = int(ts_ns) / 1_000_000_000
+        seconds = int(timestamp_ns) / 1_000_000_000
         return datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat()
     except (TypeError, ValueError, OSError):
-        return str(ts_ns)
+        return str(timestamp_ns)
 
 
 def _parse_log_line(raw_line: str) -> dict[str, Any]:
@@ -57,20 +57,20 @@ def _parse_log_line(raw_line: str) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         return {"message": raw_line}
 
-    log_obj = parsed.get("log") if isinstance(parsed.get("log"), dict) else {}
-    error_obj = parsed.get("error") if isinstance(parsed.get("error"), dict) else {}
+    log_fields = parsed.get("log") if isinstance(parsed.get("log"), dict) else {}
+    error_fields = parsed.get("error") if isinstance(parsed.get("error"), dict) else {}
 
     entry: dict[str, Any] = {
-        "level": log_obj.get("level") or parsed.get("log.level") or parsed.get("level"),
-        "logger": log_obj.get("logger") or parsed.get("log.logger") or parsed.get("logger_name"),
+        "level": log_fields.get("level") or parsed.get("log.level") or parsed.get("level"),
+        "logger": log_fields.get("logger") or parsed.get("log.logger") or parsed.get("logger_name"),
         "message": parsed.get("message") or raw_line,
     }
     if parsed.get("@timestamp"):
         entry["ecs_timestamp"] = parsed["@timestamp"]
 
-    error_type = error_obj.get("type") or parsed.get("error.type")
-    error_message = error_obj.get("message") or parsed.get("error.message")
-    stack_trace = error_obj.get("stack_trace") or parsed.get("error.stack_trace")
+    error_type = error_fields.get("type") or parsed.get("error.type")
+    error_message = error_fields.get("message") or parsed.get("error.message")
+    stack_trace = error_fields.get("stack_trace") or parsed.get("error.stack_trace")
     if error_type:
         entry["error_type"] = error_type
     if error_message:
@@ -123,12 +123,12 @@ def query_logs(
         for pair in stream.get("values", []):
             if len(pair) < 2:
                 continue
-            ts_ns, raw_line = str(pair[0]), str(pair[1])
+            timestamp_ns, raw_line = str(pair[0]), str(pair[1])
             parsed = _parse_log_line(raw_line)
             entries.append(
                 {
-                    "timestamp_ns": ts_ns,
-                    "timestamp": _ns_to_iso(ts_ns),
+                    "timestamp_ns": timestamp_ns,
+                    "timestamp": _format_loki_timestamp(timestamp_ns),
                     "labels": labels,
                     **parsed,
                 }

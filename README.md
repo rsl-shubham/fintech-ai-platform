@@ -1,6 +1,6 @@
 # Fintech AI Platform
 
-A fintech microservices platform (payments, double-entry ledger, bank clearing) paired with observability and an AI SRE agent system for automated incident investigation.
+Three Java services handle payments, record accounting entries, and prepare bank transfers. The Python agents help a site reliability engineer (SRE) investigate failures using service metrics, logs, and repair guides.
 
 For architecture diagrams, service internals, and agent documentation, see [`docs/`](docs/README.md).
 
@@ -40,11 +40,8 @@ For architecture diagrams, service internals, and agent documentation, see [`doc
    python3.12 -m venv .venv
    source .venv/bin/activate
 
-   # Apple Silicon Macs (M1/M2/M3/M4)
+   # On Intel Macs use: pip install --only-binary=cryptography -r requirements.txt
    pip install -r requirements.txt
-
-   # Intel Macs (x86_64) — avoids building cryptography from source
-   pip install --only-binary=cryptography -r requirements.txt
    cd ..
    ```
 
@@ -77,6 +74,7 @@ Run these commands from the repository root (`fintech-ai-platform/`):
    cd ai-sre-agent
    source .venv/bin/activate
    python -m knowledge.store
+   cd ..
    ```
 
 ### Monitoring UIs
@@ -85,10 +83,10 @@ Run these commands from the repository root (`fintech-ai-platform/`):
 - **Alertmanager:** `http://localhost:9093`
 - **Loki Labels API:** `http://localhost:3100/loki/api/v1/labels`
 
-### Optional: Hybrid Mode (Run Java Services Locally Without Docker)
+### Optional Windows setup with local Java services
 If you want only Postgres, Redis, Kafka, and Nginx in Docker and want to run the Java services on your host machine:
 
-```zsh
+```powershell
 docker compose --profile infra up -d --wait
 .\gradlew.bat bootJar --no-daemon
 .\start-local.ps1
@@ -141,7 +139,7 @@ Run one of these from the repository root (`fintech-ai-platform/`) so logs, metr
 
    - **Option B — Run both in Docker (`agents` profile from repo root):**
      ```zsh
-     docker compose --profile agents up -d --build
+     docker compose --profile target --profile observability --profile agents up -d --build
      ```
      *(If running Boss in Docker, update `infra/alertmanager/alertmanager.yml` to `http://boss-agent:8090/alerts`.)*
 
@@ -156,32 +154,26 @@ Run one of these from the repository root (`fintech-ai-platform/`) so logs, metr
 ## 5. Test the App via Terminal
 
 ### Flow A — Test Boss HTTP API (`curl`)
-1. Start the Boss server inside your activated virtual environment:
-   ```zsh
-   cd ai-sre-agent
-   source .venv/bin/activate
-   python -m boss.server
-   ```
+With Boss running, use another terminal to create an incident and record a decision.
 
-2. In another terminal, trigger an incident, inspect it, and approve it:
-   ```zsh
-   # Check server health
-   curl -fsS http://localhost:8090/health
+```zsh
+# Check server health
+curl -fsS http://localhost:8090/health
 
-   # Trigger an incident and save its thread_id
-   THREAD_ID=$(curl -fsS -X POST http://localhost:8090/incidents \
-     -H "Content-Type: application/json" \
-     -d '{"alert_name":"Iso20022RejectionSpike","service":"clearing-service","query_hint":"RR05 and AM17 rejections"}' \
-     | python3 -c "import sys, json; print(json.load(sys.stdin)['thread_id'])")
+# Trigger an incident and save its thread_id
+THREAD_ID=$(curl -fsS -X POST http://localhost:8090/incidents \
+  -H "Content-Type: application/json" \
+  -d '{"alert_name":"Iso20022RejectionSpike","service":"clearing-service","query_hint":"RR05 and AM17 rejections"}' \
+  | python3 -c "import sys, json; print(json.load(sys.stdin)['thread_id'])")
 
-   # Read the paused diagnosis report
-   curl -fsS "http://localhost:8090/incidents/${THREAD_ID}" | python3 -m json.tool
+# Read the paused diagnosis report
+curl -fsS "http://localhost:8090/incidents/${THREAD_ID}" | python3 -m json.tool
 
-   # Approve the paused incident
-   curl -fsS -X POST "http://localhost:8090/incidents/${THREAD_ID}/decision" \
-     -H "Content-Type: application/json" \
-     -d '{"decision":"approve","comment":"Verified manually","decided_by":"dev"}' | python3 -m json.tool
-   ```
+# Approve the paused incident
+curl -fsS -X POST "http://localhost:8090/incidents/${THREAD_ID}/decision" \
+  -H "Content-Type: application/json" \
+  -d '{"decision":"approve","comment":"Verified manually","decided_by":"dev"}' | python3 -m json.tool
+```
 
 ### Flow B — Test Boss CLI Directly
 Run these commands inside your activated virtual environment (`source .venv/bin/activate` from `ai-sre-agent/`):
@@ -190,7 +182,7 @@ Run these commands inside your activated virtual environment (`source .venv/bin/
 # Run Boss against live Redis, Postgres, Investigator, and Knowledge
 python -m boss.agent --alert Iso20022RejectionSpike --service clearing-service
 
-# Run Boss offline with static placeholders and in-memory state (no Docker needed)
+# Use sample evidence and in-memory state. Boss still calls the configured language model.
 python -m boss.agent --alert ServiceDown --service payment-service --memory --placeholders
 ```
 
@@ -259,7 +251,7 @@ Run from the repository root (`fintech-ai-platform/`):
   ```zsh
   docker compose --profile infra --profile target --profile observability --profile agents stop
   ```
-  Resume later with `docker compose --profile target --profile observability start`.
+  Resume the stopped containers with `docker compose --profile '*' start`.
 
 - **Remove containers and network** (keeps stored database/Grafana volumes):
   ```zsh
@@ -282,7 +274,8 @@ Run from the repository root (`fintech-ai-platform/`):
 ## Documentation
 
 See [`docs/README.md`](docs/README.md) for:
+
 - Platform architecture and plain-language glossary
 - Per-service architecture docs (`payment-service`, `ledger-service`, `clearing-service`, `infrastructure`)
 - Per-agent docs (`investigator-agent`, `knowledge-agent`, `boss-agent`)
-- Documentation TODO and formatting guidelines for contributors and AI agents
+- Guidelines for maintaining documentation

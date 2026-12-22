@@ -162,14 +162,14 @@ public class ClearingService {
             String correlationId = node.hasNonNull("correlationId") ? node.get("correlationId").asText() : null;
 
             UUID batchUuid = UUID.fromString(batchId);
-            SettlementReconciliationSummary recon = ledgerReconciliationClient.reconcileSettlementBatch(
+            SettlementReconciliationSummary reconciliation = ledgerReconciliationClient.reconcileSettlementBatch(
                     batchUuid, correlationId);
-            if (recon == null || !recon.payoutMathValid() || !recon.ledgerBalanced()) {
+            if (reconciliation == null || !reconciliation.payoutMathValid() || !reconciliation.ledgerBalanced()) {
                 routeToDlq(messageKey, rawPayload, "Settlement batch failed ledger reconciliation: " + batchId);
                 return;
             }
             log.info("Reconciled settlement batch={} status={} netPayoutMinor={} via ledger-service API correlationId={}",
-                    batchId, recon.status(), recon.netPayoutMinor(), correlationId);
+                    batchId, reconciliation.status(), reconciliation.netPayoutMinor(), correlationId);
 
             BigDecimal amount = BigDecimal.valueOf(netPayoutMinor, 2);
             SubmitIso20022Request isoRequest = new SubmitIso20022Request(

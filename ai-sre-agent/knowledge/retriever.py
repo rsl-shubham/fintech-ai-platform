@@ -41,7 +41,7 @@ LINK_PATTERN = re.compile(r"`([\w-]+\.md)`")    # a document name in backticks, 
 
 def combine_rankings(reranked):
     """
-    Merge the hybrid order and the reranker order with RRF, the same formula as in Topic 4:
+    Merge the hybrid order and the reranker order using reciprocal rank fusion (RRF):
         score = 1/(60 + position in hybrid) + 1/(60 + position in reranker)
 
     reranked: the output of rerank() for ALL candidates (it contains the old position too).

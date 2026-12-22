@@ -15,7 +15,7 @@ from boss.placeholders import StaticMockInvestigator, StaticMockKnowledge
 from boss.server import create_boss_app
 
 
-class _FixedDiagLLM(BaseChatModel):
+class _FixedDiagnosisModel(BaseChatModel):
     payload: DiagnosisDraft
 
     @property
@@ -53,7 +53,7 @@ def _make_client() -> TestClient:
     )
     coord = BossCoordinator(
         cfg=cfg,
-        llm=_FixedDiagLLM(payload=diag),
+        llm=_FixedDiagnosisModel(payload=diag),
         investigator=StaticMockInvestigator(),
         knowledge=StaticMockKnowledge(),
         audit_store=InMemoryAuditStore(),
@@ -177,7 +177,7 @@ def test_concurrent_alertmanager_webhooks_deduplicate_inflight() -> None:
 
     coord = BossCoordinator(
         cfg=cfg,
-        llm=_FixedDiagLLM(payload=diag),
+        llm=_FixedDiagnosisModel(payload=diag),
         investigator=_SlowInvestigator(),
         knowledge=StaticMockKnowledge(),
         audit_store=InMemoryAuditStore(),

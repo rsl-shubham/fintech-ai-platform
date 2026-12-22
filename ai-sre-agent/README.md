@@ -1,68 +1,17 @@
-# AI SRE Agent Workspace
+# Incident investigation agents
 
-Python workspace for the AI SRE agents that investigate incidents and recommend fixes on the Fintech AI Platform.
+Boss coordinates two sources of evidence. Investigator checks running services, logs, and metrics. Knowledge searches runbooks (repair instructions), postmortems (incident reviews), architecture notes, and FAQs. Boss combines their findings into a report. An engineer reviews the report in the dashboard.
 
-- **Active agents:**
-  - `investigator/` — read-only evidence gatherer (Prometheus, Loki, PostgreSQL, Docker). See [Investigator Agent Docs](../docs/investigator-agent/README.md).
-  - `knowledge/` — answers questions from runbooks and postmortems, with exact sources (RAG). See [Knowledge Agent Docs](../docs/knowledge-agent/README.md).
-  - `boss/` — multi-agent coordinator, critic loop, confidence scoring, and FastAPI webhook server (`:8090`). See [Boss Agent Docs](../docs/boss-agent/README.md).
-- **Dashboard UI:**
-  - `app.py` — Streamlit UI (`:8501`) for submitting incidents and approving or rejecting fixes.
+| Component | Entry point | Guide |
+| --- | --- | --- |
+| Investigator | `python -m investigator.agent` | [Evidence sources and modes](../docs/investigator-agent/README.md) |
+| Knowledge | `python -m knowledge.agent` | [Document indexing and search](../docs/knowledge-agent/README.md) |
+| Boss | `python -m boss.server` | [Incident workflow and API](../docs/boss-agent/README.md) |
+| Dashboard | `streamlit run app.py` | [Platform setup](../README.md) |
 
----
-
-## Layout
-
-```text
-ai-sre-agent/
-├── boss/                  # Multi-agent coordinator and FastAPI server (:8090)
-├── investigator/          # Read-only evidence gathering agent
-├── knowledge/             # Document search and answer agent (RAG)
-├── app.py                 # Streamlit dashboard UI (:8501)
-├── runbooks/              # Documents for the Knowledge Agent: how to fix problems
-├── postmortems/           # Documents for the Knowledge Agent: simulated past incidents
-├── architecture/          # Documents for the Knowledge Agent: how each service works
-├── faqs/                  # Documents for the Knowledge Agent: common questions
-├── tests/
-│   ├── investigator/      # Unit tests for investigator (test_investigator_*.py)
-│   ├── knowledge/         # Unit tests for knowledge (test_knowledge_*.py)
-│   └── boss/              # Unit tests for boss (test_boss_*.py)
-├── pytest.ini
-└── requirements.txt
-```
-
----
-
-## Setup
-
-Create a Python 3.11+ virtual environment and install packages:
-
-```zsh
-python3.12 -m venv .venv
-source .venv/bin/activate
-
-# Apple Silicon Macs (M1/M2/M3/M4)
-pip install -r requirements.txt
-
-# Intel Macs (x86_64) — avoids building cryptography from source
-pip install --only-binary=cryptography -r requirements.txt
-```
-
-Add an API key to the repository root `.env`. The Knowledge Agent needs it to write answers. The Investigator Agent needs it only for `--llm` mode:
-
-```dotenv
-GEMINI_API_KEY=your_key_here
-KNOWLEDGE_LLM_MODEL=gemini-3.5-flash-lite
-INVESTIGATOR_LLM_MODEL=gemini-3.5-flash-lite
-```
-
-The Investigator Agent also supports `GROQ_API_KEY` and `OPENAI_API_KEY`.
-
----
+Follow the [platform setup](../README.md) to install Python dependencies, configure the model provider, and start the backing services. Run the following commands from this directory with the virtual environment active.
 
 ## Quick Commands
-
-Run these commands inside your activated virtual environment (`source .venv/bin/activate` from `ai-sre-agent/`).
 
 Run unit tests (no Docker or API key required):
 

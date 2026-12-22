@@ -309,20 +309,35 @@ def check_answer(answer: LLMAnswer, documents: list[dict], lookup: dict[int, Cit
 # ── The agent ──────────────────────────────────────────
 
 def create_llm(cfg: KnowledgeConfig):
-    """
-    Create the Gemini chat model.
-    We do not set a temperature: for Gemini 3 models, Google advises keeping the default.
-    """
-    if not cfg.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is not set. Add it to the .env file in the project root.")
-    from langchain_google_genai import ChatGoogleGenerativeAI
+    """Create the selected chat model for Knowledge Agent answers."""
+    provider = cfg.llm_provider
+    if provider == "auto":
+        provider = "openai" if cfg.openai_api_key else "gemini" if cfg.gemini_api_key else None
 
-    return ChatGoogleGenerativeAI(
-        model=cfg.llm_model,
-        google_api_key=cfg.gemini_api_key,
-        timeout=LLM_TIMEOUT_SECONDS,
-        max_retries=LLM_MAX_RETRIES,
-    )
+    if provider == "openai":
+        if not cfg.openai_api_key:
+            raise RuntimeError("OPENAI_API_KEY is required when KNOWLEDGE_LLM_PROVIDER=openai.")
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(
+            model=cfg.llm_model,
+            api_key=cfg.openai_api_key,
+            temperature=0,
+            timeout=LLM_TIMEOUT_SECONDS,
+            max_retries=LLM_MAX_RETRIES,
+        )
+    if provider == "gemini":
+        if not cfg.gemini_api_key:
+            raise RuntimeError("GEMINI_API_KEY is required when KNOWLEDGE_LLM_PROVIDER=gemini.")
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        return ChatGoogleGenerativeAI(
+            model=cfg.llm_model,
+            google_api_key=cfg.gemini_api_key,
+            timeout=LLM_TIMEOUT_SECONDS,
+            max_retries=LLM_MAX_RETRIES,
+        )
+    raise RuntimeError("Set KNOWLEDGE_LLM_PROVIDER to 'openai' or 'gemini' and provide its API key.")
 
 
 class KnowledgeAgent:
