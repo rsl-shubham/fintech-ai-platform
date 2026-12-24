@@ -114,7 +114,7 @@ def test_unknown_alert_changes_nothing(fake_search):
 
 
 SETTINGS = ("POSTGRES_PASSWORD", "SRE_READONLY_PASSWORD", "POSTGRES_HOST_PORT", "GEMINI_API_KEY",
-            "GOOGLE_API_KEY", "KNOWLEDGE_LLM_MODEL")
+            "GOOGLE_API_KEY", "KNOWLEDGE_LLM_MODEL", "KNOWLEDGE_LLM_PROVIDER", "OPENAI_API_KEY")
 
 
 @pytest.fixture
@@ -131,6 +131,19 @@ def test_settings_are_read_from_the_env_file(tmp_path, clean_settings):
     cfg = load_knowledge_config(env_file)
     assert (cfg.admin_password, cfg.readonly_password, cfg.pg_port) == ("a", "b", 6000)
     assert cfg.gemini_api_key is None      # search works without an LLM key
+
+
+@pytest.mark.parametrize("settings, provider, model", [
+    ("", "gemini", "gemini-3.5-flash-lite"),
+    ("OPENAI_API_KEY=k\n", "openai", "gpt-6-luna"),
+    ("OPENAI_API_KEY=k\nKNOWLEDGE_LLM_PROVIDER=gemini\nGEMINI_API_KEY=g\n", "gemini", "gemini-3.5-flash-lite"),
+    ("OPENAI_API_KEY=k\nKNOWLEDGE_LLM_MODEL=my-model\n", "openai", "my-model"),
+])
+def test_default_model_belongs_to_the_provider(tmp_path, clean_settings, settings, provider, model):
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_PASSWORD=a\nSRE_READONLY_PASSWORD=b\n" + settings)
+    cfg = load_knowledge_config(env_file)
+    assert (cfg.llm_provider, cfg.llm_model) == (provider, model)
 
 
 def test_missing_password_gives_a_helpful_error(tmp_path, clean_settings):
