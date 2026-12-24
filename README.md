@@ -1,6 +1,6 @@
 # Fintech AI Platform
 
-A fintech microservices platform (payments, double-entry ledger, bank clearing) paired with observability and an AI SRE agent system for automated incident investigation.
+Three Java services handle payments, record accounting entries, and prepare bank transfers. The Python agents help a site reliability engineer (SRE) investigate failures using service metrics, logs, and repair guides.
 
 For architecture diagrams, service internals, and agent documentation, see [`docs/`](docs/README.md).
 
@@ -10,36 +10,58 @@ For architecture diagrams, service internals, and agent documentation, see [`doc
 
 - **Docker Desktop** (running)
 - **Java 17+** (to build the Spring Boot services)
-- **Python 3.11+** (to run the AI SRE agent and traffic script)
+- **Python 3.12** (to run the AI SRE agents and traffic script)
 
 ---
 
-## 1. Build and Start the Services
+## 1. Initial Setup (One-Time)
 
-Run all commands from the repository root (`fintech-ai-platform/`).
+1. **Clone the repository and enter the project folder:**
+   ```zsh
+   git clone <your-repo-url> fintech-ai-platform
+   cd fintech-ai-platform
+   ```
 
-1. **Create the local environment file** (copies default database, port, and password settings):
+2. **Create the local environment file and add your Gemini API key** (`GEMINI_API_KEY` is needed for the Knowledge and Boss agents):
    ```zsh
    cp -n .env.example .env
    ```
+   Open `.env` and set `GEMINI_API_KEY=your_key_here`.
 
-2. **Make the Gradle wrapper executable and build the service JARs:**
+3. **Build the Java microservice JARs:**
    ```zsh
    chmod +x ./gradlew
    ./gradlew bootJar --no-daemon
    ```
 
-3. **Build and start all containers** (Postgres, Redis, Kafka, Nginx, the 3 Java services, Prometheus, Alertmanager, Loki, Alloy, and Grafana):
+4. **Create the Python virtual environment and install dependencies:**
+   ```zsh
+   cd ai-sre-agent
+   python3.12 -m venv .venv
+   source .venv/bin/activate
+
+   # On Intel Macs use: pip install --only-binary=cryptography -r requirements.txt
+   pip install -r requirements.txt
+   cd ..
+   ```
+
+---
+
+## 2. Start the Platform & Load Knowledge Docs
+
+Run these commands from the repository root (`fintech-ai-platform/`):
+
+1. **Start all microservices, databases, and observability containers:**
    ```zsh
    docker compose --profile target --profile observability up -d --build
    ```
 
-4. **Check that all containers are running and healthy:**
+2. **Check that all containers are healthy:**
    ```zsh
    docker compose --profile target --profile observability ps
    ```
 
-5. **Verify service health endpoints:**
+3. **Verify the service health endpoints:**
    ```zsh
    curl -fsS http://localhost:80/nginx-health
    curl -fsS http://localhost:8081/actuator/health
@@ -47,102 +69,164 @@ Run all commands from the repository root (`fintech-ai-platform/`).
    curl -fsS http://localhost:8083/actuator/health
    ```
 
-### Hybrid Mode (Run Java Services Locally Without Docker)
+4. **Load runbooks and docs into PostgreSQL** (run inside your activated virtual environment; repeat whenever docs change):
+   ```zsh
+   cd ai-sre-agent
+   source .venv/bin/activate
+   python -m knowledge.store
+   cd ..
+   ```
 
-If you want to run only Postgres, Redis, Kafka, and Nginx in Docker and launch the Java services on your host machine:
+### Monitoring UIs
+- **Grafana:** `http://localhost:3000` (login: `admin` / `admin`)
+- **Prometheus:** `http://localhost:9090`
+- **Alertmanager:** `http://localhost:9093`
+- **Loki Labels API:** `http://localhost:3100/loki/api/v1/labels`
 
-```zsh
-# Start only backing infrastructure and Nginx
+### Optional Windows setup with local Java services
+If you want only Postgres, Redis, Kafka, and Nginx in Docker and want to run the Java services on your host machine:
+
+```powershell
 docker compose --profile infra up -d --wait
-
-# Build JARs and start payment (:8081), ledger (:8082), and clearing (:8083) locally (Windows PowerShell)
 .\gradlew.bat bootJar --no-daemon
 .\start-local.ps1
 ```
 
 Stop local Java services with `.\stop-local.ps1`.
 
-### Dashboards & Monitoring UIs
+---
 
-- **Grafana:** `http://localhost:3000` (login: `admin` / `admin`)
-- **Prometheus:** `http://localhost:9090`
-- **Alertmanager:** `http://localhost:9093`
-- **Loki Labels API:** `http://localhost:3100/loki/api/v1/labels`
+## 3. Generate Sample Traffic & Errors
+
+Run one of these from the repository root (`fintech-ai-platform/`) so logs, metrics, and database rows exist before testing the agents:
+
+- **Option A — Run the traffic & fault generator** (mixes valid payments/settlements with simulated errors):
+  ```zsh
+  python3 scripts/traffic_generator.py --interval 1.0 --failure-rate 0.3 --count 30
+  ```
+
+- **Option B — Run a quick manual payment flow** (authorizes, captures, and partially refunds one payment):
+  ```zsh
+  AUTH_ID=$(curl -fsS -X POST http://localhost:80/api/v1/payments/authorize \
+    -H "Content-Type: application/json" \
+    -H "Idempotency-Key: smoke-$(date +%s)" \
+    -d '{"merchantId":"zomato","amountMinor":12500,"currency":"INR","cardToken":"tok_visa_4242"}' \
+    | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
+
+  curl -fsS -X POST "http://localhost:80/api/v1/payments/${AUTH_ID}/capture"
+  sleep 3
+  curl -fsS -X POST "http://localhost:80/api/v1/payments/${AUTH_ID}/refund" \
+    -H "Content-Type: application/json" -d '{"amountMinor":2500}'
+  ```
 
 ---
 
-## 2. Generate Traffic and Smoke Test
+## 4. Test the App via Streamlit UI
 
-1. **Run the traffic & fault generator** (sends sample payments, settlements, clearing requests, and simulated errors through Nginx every second):
-   ```zsh
-   python3 scripts/traffic_generator.py --interval 1.0 --failure-rate 0.3 --count 30
-   ```
+1. **Start the Boss server and Streamlit dashboard:**
+   Run the local commands inside your activated virtual environment (`source .venv/bin/activate` from `ai-sre-agent/`):
 
-2. **Or run a quick manual payment flow** (authorizes, captures, and partially refunds a test payment):
-   ```zsh
-   AUTH_ID=$(curl -fsS -X POST http://localhost:80/api/v1/payments/authorize \
-     -H "Content-Type: application/json" \
-     -H "Idempotency-Key: smoke-$(date +%s)" \
-     -d '{"merchantId":"zomato","amountMinor":12500,"currency":"INR","cardToken":"tok_visa_4242"}' \
-     | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
+   - **Option A — Run locally in two terminals:**
+     ```zsh
+     # Terminal 1 (from ai-sre-agent/)
+     source .venv/bin/activate
+     python -m boss.server
 
-   curl -fsS -X POST "http://localhost:80/api/v1/payments/${AUTH_ID}/capture"
-   sleep 3
-   curl -fsS -X POST "http://localhost:80/api/v1/payments/${AUTH_ID}/refund" \
-     -H "Content-Type: application/json" -d '{"amountMinor":2500}'
-   ```
+     # Terminal 2 (from ai-sre-agent/)
+     source .venv/bin/activate
+     streamlit run app.py
+     ```
 
----
+   - **Option B — Run both in Docker (`agents` profile from repo root):**
+     ```zsh
+     docker compose --profile target --profile observability --profile agents up -d --build
+     ```
+     *(If running Boss in Docker, update `infra/alertmanager/alertmanager.yml` to `http://boss-agent:8090/alerts`.)*
 
-## 3. Run the AI SRE Agent (`investigator`)
-
-1. **Create the Python virtual environment and install dependencies** (first time only):
-   ```zsh
-   cd ai-sre-agent
-   python3.12 -m venv .venv
-   source .venv/bin/activate
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
-
-2. **Run in deterministic mode** (checks Prometheus, Loki, PostgreSQL, and Docker in parallel; no API key required):
-   ```zsh
-   .venv/bin/python -m investigator.agent --service payment-service --minutes 15
-   .venv/bin/python -m investigator.agent --alert LedgerImbalanceDetected
-   ```
-
-3. **Run in LLM mode (`--llm`)** (lets the model choose follow-up diagnostic tools; requires `GEMINI_API_KEY`, `GROQ_API_KEY`, or `OPENAI_API_KEY` in `.env`):
-   ```zsh
-   .venv/bin/python -m investigator.agent --llm --alert HikariPoolExhaustionPending --service payment-service
-   .venv/bin/python -m investigator.agent --llm --hint "Check payment statuses and container health for payment-service"
-   ```
-
-4. **Test detecting a real service outage:**
-   ```zsh
-   docker stop fintech-payment-service
-   sleep 12
-   .venv/bin/python -m investigator.agent --alert ServiceDown --service payment-service
-   docker start fintech-payment-service
-   ```
+2. **Test the incident approval flow in your browser (`http://localhost:8501`):**
+   - Open `http://localhost:8501` and check that the sidebar says **Online (`http://localhost:8090`)**.
+   - Pick an alert (such as `Iso20022RejectionSpike`) or paste an error log in **Error Log Snippet / Hint**, then click **Investigate**.
+   - Review the **Confidence Score**, **Investigator Evidence**, and **Knowledge Agent Guidance**.
+   - Click **Approve Fix**, **Reject**, or **Ask Follow-Up** to test the Human-in-the-Loop approval flow.
 
 ---
 
-## 4. Run Automated Tests
+## 5. Test the App via Terminal
 
-1. **Java unit & integration tests** (builds and tests `payment-service`, `ledger-service`, and `clearing-service`):
+### Flow A — Test Boss HTTP API (`curl`)
+With Boss running, use another terminal to create an incident and record a decision.
+
+```zsh
+# Check server health
+curl -fsS http://localhost:8090/health
+
+# Trigger an incident and save its thread_id
+THREAD_ID=$(curl -fsS -X POST http://localhost:8090/incidents \
+  -H "Content-Type: application/json" \
+  -d '{"alert_name":"Iso20022RejectionSpike","service":"clearing-service","query_hint":"RR05 and AM17 rejections"}' \
+  | python3 -c "import sys, json; print(json.load(sys.stdin)['thread_id'])")
+
+# Read the paused diagnosis report
+curl -fsS "http://localhost:8090/incidents/${THREAD_ID}" | python3 -m json.tool
+
+# Approve the paused incident
+curl -fsS -X POST "http://localhost:8090/incidents/${THREAD_ID}/decision" \
+  -H "Content-Type: application/json" \
+  -d '{"decision":"approve","comment":"Verified manually","decided_by":"dev"}' | python3 -m json.tool
+```
+
+### Flow B — Test Boss CLI Directly
+Run these commands inside your activated virtual environment (`source .venv/bin/activate` from `ai-sre-agent/`):
+
+```zsh
+# Run Boss against live Redis, Postgres, Investigator, and Knowledge
+python -m boss.agent --alert Iso20022RejectionSpike --service clearing-service
+
+# Use sample evidence and in-memory state. Boss still calls the configured language model.
+python -m boss.agent --alert ServiceDown --service payment-service --memory --placeholders
+```
+
+### Flow C — Test Investigator & Knowledge Agents Individually
+Run these commands inside your activated virtual environment (`source .venv/bin/activate` from `ai-sre-agent/`):
+
+```zsh
+# Investigator deterministic mode (no API key needed)
+python -m investigator.agent --service payment-service --minutes 15
+
+# Investigator LLM mode
+python -m investigator.agent --llm --alert Iso20022RejectionSpike --service clearing-service
+
+# Knowledge Agent (searches pgvector runbooks with citations)
+python -m knowledge.agent --alert Iso20022RejectionSpike --service clearing-service
+```
+
+To test a real container outage (`ServiceDown`):
+```zsh
+docker stop fintech-payment-service
+sleep 12
+python -m investigator.agent --alert ServiceDown --service payment-service
+docker start fintech-payment-service
+```
+
+---
+
+## 6. Run Automated Tests
+
+1. **Java unit & integration tests** (from repo root):
    ```zsh
    ./gradlew clean build --no-daemon
    ```
 
-2. **Python agent unit tests** (runs mocked unit tests without Docker or an API key):
+2. **Python unit tests** (run inside your activated virtual environment; no Docker or API key required):
    ```zsh
    cd ai-sre-agent
-   .venv/bin/pytest -v
+   source .venv/bin/activate
+   pytest -v
    ```
 
 ---
 
-## 5. Inspect Logs & Database
+## 7. Inspect Logs & Database
 
 - **Tail live logs from a service container:**
   ```zsh
@@ -159,24 +243,24 @@ Stop local Java services with `.\stop-local.ps1`.
 
 ---
 
-## 6. Stop and Undeploy
+## 8. Stop and Undeploy
 
 Run from the repository root (`fintech-ai-platform/`):
 
 - **Pause containers** (keeps database and metrics volumes):
   ```zsh
-  docker compose --profile infra --profile target --profile observability stop
+  docker compose --profile infra --profile target --profile observability --profile agents stop
   ```
-  Resume later with `docker compose --profile target --profile observability start`.
+  Resume the stopped containers with `docker compose --profile '*' start`.
 
 - **Remove containers and network** (keeps stored database/Grafana volumes):
   ```zsh
-  docker compose --profile infra --profile target --profile observability down --remove-orphans
+  docker compose --profile infra --profile target --profile observability --profile agents down --remove-orphans
   ```
 
 - **Full undeploy** (removes containers, network, and all stored data volumes):
   ```zsh
-  docker compose --profile infra --profile target --profile observability down -v --remove-orphans
+  docker compose --profile infra --profile target --profile observability --profile agents down -v --remove-orphans
   ```
 
 - **Clean local build artifacts and Python environment (optional):**
@@ -190,7 +274,8 @@ Run from the repository root (`fintech-ai-platform/`):
 ## Documentation
 
 See [`docs/README.md`](docs/README.md) for:
+
 - Platform architecture and plain-language glossary
 - Per-service architecture docs (`payment-service`, `ledger-service`, `clearing-service`, `infrastructure`)
 - Per-agent docs (`investigator-agent`, `knowledge-agent`, `boss-agent`)
-- Documentation TODO and formatting guidelines for contributors and AI agents
+- Guidelines for maintaining documentation

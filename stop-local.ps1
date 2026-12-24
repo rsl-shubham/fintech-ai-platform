@@ -8,8 +8,8 @@ if (-not (Test-Path $PidsFile)) {
 
 $entries = Get-Content $PidsFile -Raw | ConvertFrom-Json
 foreach ($entry in $entries) {
-    $proc = Get-Process -Id $entry.pid -ErrorAction SilentlyContinue
-    if ($proc) {
+    $serviceProcess = Get-Process -Id $entry.pid -ErrorAction SilentlyContinue
+    if ($serviceProcess) {
         Stop-Process -Id $entry.pid -Force -ErrorAction SilentlyContinue
         Write-Host "Stopped $($entry.name) (PID $($entry.pid))"
     }

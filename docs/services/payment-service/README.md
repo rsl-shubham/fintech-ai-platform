@@ -11,7 +11,7 @@
 `payment-service` is the entry point for card payments and merchant compliance:
 
 - **Payment Lifecycle:** Authorizes, captures, and refunds payments.
-- **Duplicate Protection:** Uses Redis locks with the `Idempotency-Key` header so network retries never charge a customer twice.
+- **Duplicate Protection:** Uses a Redis lock and a unique database key to recognize repeated authorization requests.
 - **PAN Guardrail:** Rejects requests containing raw card numbers (PANs) before storing or logging them.
 - **Merchant & Risk Screening:** Stores merchant profiles, daily limits, and per-minute velocity limits, and screens transactions for risk.
 - **PCI-DSS Scanner:** Scans text payloads for unmasked cardholder data using Luhn validation and stores audit scan results.

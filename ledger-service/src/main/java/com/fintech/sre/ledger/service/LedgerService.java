@@ -95,16 +95,14 @@ public class LedgerService {
     public ReconciliationResponse reconcileGlobal() {
         long debits = ledgerEntryRepository.sumAmountByEntryType(EntryType.DEBIT);
         long credits = ledgerEntryRepository.sumAmountByEntryType(EntryType.CREDIT);
-        long diff = debits - credits;
-        return new ReconciliationResponse(null, debits, credits, diff, diff == 0L);
+        return ReconciliationResponse.fromTotals(null, debits, credits);
     }
 
     @Transactional(readOnly = true)
     public ReconciliationResponse reconcileTransaction(UUID transactionId) {
         long debits = ledgerEntryRepository.sumAmountByTransactionIdAndEntryType(transactionId, EntryType.DEBIT);
         long credits = ledgerEntryRepository.sumAmountByTransactionIdAndEntryType(transactionId, EntryType.CREDIT);
-        long diff = debits - credits;
-        return new ReconciliationResponse(transactionId, debits, credits, diff, diff == 0L);
+        return ReconciliationResponse.fromTotals(transactionId, debits, credits);
     }
 
     private List<JournalEntryResponse> persistBalancedLines(JournalEntryRequest request, String correlationId) {

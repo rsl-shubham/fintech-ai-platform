@@ -26,20 +26,18 @@ public class PciScanner {
         }
 
         Matcher matcher = PAN_CANDIDATE.matcher(input);
-        StringBuilder sb = new StringBuilder();
-        int count = 0;
+        StringBuilder redactedText = new StringBuilder();
+        int findingsCount = 0;
 
         while (matcher.find()) {
-            String raw = matcher.group();
-            String digits = raw.replaceAll("[\\s-]", "");
-            if (digits.length() >= 13 && digits.length() <= 19 && PanGuardrail.passesLuhn(digits)) {
-                count++;
-                matcher.appendReplacement(sb, "<PAN_REDACTED>");
-            } else {
-                matcher.appendReplacement(sb, Matcher.quoteReplacement(raw));
+            // The pattern limits candidates to 13–19 digits separated by spaces or hyphens.
+            String digits = matcher.group().replace(" ", "").replace("-", "");
+            if (PanGuardrail.passesLuhn(digits)) {
+                findingsCount++;
+                matcher.appendReplacement(redactedText, "<PAN_REDACTED>");
             }
         }
-        matcher.appendTail(sb);
-        return new ScanResult(count, sb.toString());
+        matcher.appendTail(redactedText);
+        return new ScanResult(findingsCount, redactedText.toString());
     }
 }

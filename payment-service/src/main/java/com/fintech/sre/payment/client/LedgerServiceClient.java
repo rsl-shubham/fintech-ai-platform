@@ -57,12 +57,12 @@ public class LedgerServiceClient {
 
     public List<LedgerEntrySummary> fetchTransactionEntries(UUID paymentId, String correlationId) {
         try {
-            RestClient.RequestHeadersSpec<?> spec = restClient.get()
+            RestClient.RequestHeadersSpec<?> request = restClient.get()
                     .uri("/api/v1/ledger/transactions/{transactionId}", paymentId);
             if (correlationId != null && !correlationId.isBlank()) {
-                spec = spec.header("X-Correlation-Id", correlationId);
+                request = request.header("X-Correlation-Id", correlationId);
             }
-            List<LedgerEntrySummary> entries = spec.retrieve().body(ENTRY_LIST_TYPE);
+            List<LedgerEntrySummary> entries = request.retrieve().body(ENTRY_LIST_TYPE);
             meterRegistry.counter("fintech.downstream.calls.total", "target", "ledger-service", "status", "ok")
                     .increment();
             return entries != null ? entries : Collections.emptyList();

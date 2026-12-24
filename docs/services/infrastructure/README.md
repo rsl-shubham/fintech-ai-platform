@@ -9,7 +9,7 @@ All backing services and monitoring tools are defined in [`docker-compose.yml`](
 | Container | Image | Host Port | Purpose |
 | :--- | :--- | :--- | :--- |
 | **`fintech-postgres`** | `pgvector/pgvector:pg16` | `5433` -> `5432` | Primary database with `vector` and `pgcrypto` extensions. Runs [`init.sql`](../../../infra/postgres/init.sql) to create schemas (`payment`, `ledger`, `clearing`, `compliance`, `rag`, `audit`) and the read-only `sre_readonly` role. Uses host port `5433` to avoid colliding with a local Postgres on `5432`. |
-| **`fintech-redis`** | `redis:7.4-alpine` | `6379` | Stores short-lived `Idempotency-Key` locks for `payment-service` and checkpoint state for LangGraph agents. |
+| **`fintech-redis`** | `redis/redis-stack-server:7.4.0-v1` | `6379` | Stores short-lived `Idempotency-Key` locks for `payment-service` and checkpoint state for LangGraph agents. |
 | **`fintech-kafka`** | `apache/kafka:3.8.1` | `9092` | Single-node Kafka broker in KRaft mode (no ZooKeeper required) for async service events. |
 | **`fintech-nginx-edge`** | `nginx:1.27-alpine` | `80` | Reverse proxy ([`nginx.conf`](../../../infra/nginx/nginx.conf)) that routes `/api/v1/*`, injects `X-Correlation-Id`, enforces `100 req/s` (`burst=200`) rate limiting, and returns JSON `503` if a service is down. |
 
@@ -20,9 +20,9 @@ All backing services and monitoring tools are defined in [`docker-compose.yml`](
 | Container | Image | Host Port | Purpose |
 | :--- | :--- | :--- | :--- |
 | **`fintech-prometheus`** | `prom/prometheus:v2.55.1` | `9090` | Scrapes `/actuator/prometheus` on ports `8081`–`8083` every 10 seconds and evaluates 8 alert rules in [`alerts.yml`](../../../infra/prometheus/alerts.yml). |
-| **`fintech-alertmanager`** | `prom/alertmanager:v0.27.0` | `9093` | Receives firing alerts from Prometheus ([`alertmanager.yml`](../../../infra/alertmanager/alertmanager.yml)) and routes them to webhook receivers. |
+| **`fintech-alertmanager`** | `prom/alertmanager:v0.27.0` | `9093` | Receives firing alerts from Prometheus ([`alertmanager.yml`](../../../infra/alertmanager/alertmanager.yml)) and sends firing and resolved alerts to the Boss API at `http://host.docker.internal:8090/alerts`. In the all-container setup the published port reaches Boss. Within the Compose network its service address is `http://boss-agent:8090/alerts`. |
 | **`fintech-loki`** | `grafana/loki:3.1.1` | `3100` | Stores and indexes structured JSON logs for fast querying via LogQL. |
-| **`fintech-alloy`** | `grafana/alloy:v1.4.2` | `12345` | Collects Docker container logs and `./logs/*.log` files ([`config.alloy`](../../../infra/alloy/config.alloy)) and pushes them to Loki with `service` and `container` labels. |
+| **`fintech-alloy`** | `grafana/alloy:v1.4.2` | Internal only | Collects Docker container logs and `./logs/*.log` files ([`config.alloy`](../../../infra/alloy/config.alloy)) and pushes them to Loki with `service` and `container` labels. |
 | **`fintech-grafana`** | `grafana/grafana:11.3.0` | `3000` | Visualization UI (`admin` / `admin`) with pre-provisioned Prometheus/Loki datasources and two dashboards (`fintech-sre-overview`, `fintech-logs-and-incidents`). |
 
 ---
