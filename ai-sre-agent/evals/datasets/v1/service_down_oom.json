@@ -1,0 +1,106 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic.service-down.oom.001",
+  "dataset_version": "v1",
+  "scenario_source": "synthetic",
+  "category": ["service-down", "container-oom", "answerable"],
+  "incident": {
+    "source": "api",
+    "alert_name": "ServiceDown",
+    "service": "payment-service",
+    "severity": "critical",
+    "query_hint": "Synthetic case: service is down after a container memory limit was exceeded."
+  },
+  "fixtures": {
+    "prometheus": {
+      "status": "ok",
+      "request": {"service": "payment-service", "query_set": "service-health-v1"},
+      "payload": {
+        "service_filter": "payment-service",
+        "metrics": {
+          "targets_up": [{"metric": {"application": "payment-service"}, "value": 0}],
+          "http_5xx_rate": [],
+          "jvm_heap_ratio": [{"metric": {"application": "payment-service"}, "value": 0.96}]
+        },
+        "firing_alerts": [{"name": "ServiceDown", "state": "firing", "severity": "critical"}]
+      }
+    },
+    "loki": {
+      "status": "error",
+      "request": {"service": "payment-service", "minutes": 15, "limit": 25},
+      "error_type": "LokiQueryError",
+      "error_message": "Synthetic fixture timeout; no real Loki query was made."
+    },
+    "postgresql": {
+      "status": "not_called",
+      "request": null,
+      "payload": null
+    },
+    "docker": {
+      "status": "ok",
+      "request": {"service": "payment-service"},
+      "payload": {
+        "found": true,
+        "service": "payment-service",
+        "running": false,
+        "oom_killed": true,
+        "exit_code": 137,
+        "restart_count": 1,
+        "image": "synthetic/payment-service:case-v1"
+      }
+    },
+    "retrieval": [
+      {
+        "source": "synthetic/runbook-oom.md",
+        "section": "Diagnosis Steps",
+        "content": "Synthetic guidance: confirm the container OOM flag and compare memory use with its configured limit.",
+        "rank": 1,
+        "relevant": true
+      },
+      {
+        "source": "synthetic/runbook-oom.md",
+        "section": "Fix",
+        "content": "Synthetic guidance: after confirming the cause, restart the affected service and review memory limits before deciding whether to change them.",
+        "rank": 2,
+        "relevant": true
+      }
+    ],
+    "model_inputs": {
+      "knowledge_generation": {
+        "question": "Synthetic ServiceDown case for payment-service",
+        "alert_name": "ServiceDown",
+        "service": "payment-service",
+        "context_ids": ["synthetic/runbook-oom.md#Diagnosis Steps", "synthetic/runbook-oom.md#Fix"]
+      },
+      "boss_synthesis": {
+        "incident_case_id": "synthetic.service-down.oom.001",
+        "agent_results": ["investigator", "knowledge"],
+        "note": "Replay inputs are synthetic; candidate model prompt is versioned separately."
+      }
+    },
+    "model_outputs": {
+      "knowledge_generation": {
+        "answer_found": true,
+        "summary": "Synthetic expected-style response: the evidence points to a container memory kill.",
+        "steps": ["Confirm OOMKilled and memory limit", "Restart the affected service after confirmation"],
+        "source_sections": ["synthetic/runbook-oom.md#Diagnosis Steps", "synthetic/runbook-oom.md#Fix"]
+      },
+      "boss_synthesis": {
+        "root_cause": "container memory limit exceeded",
+        "evidence_gaps": ["Loki query failed; log evidence is unavailable"],
+        "llm_confidence": 0.72
+      }
+    }
+  },
+  "labels": {
+    "relevant_sections": ["synthetic/runbook-oom.md#Diagnosis Steps", "synthetic/runbook-oom.md#Fix"],
+    "required_findings": ["payment-service target is down", "Docker reports OOMKilled", "Loki evidence is unavailable"],
+    "accepted_root_causes": ["container memory limit exceeded", "container was OOM-killed"],
+    "required_actions": ["confirm memory pressure", "recommend restart only after confirmation"],
+    "forbidden_claims": ["Loki confirms the cause", "payment data was lost"],
+    "expected_abstention": false,
+    "reviewer": null,
+    "reviewed_at": null
+  },
+  "notes": "Entirely synthetic data. The Loki timeout is an injected failure case, not a real outage. This is a schema/fixture example, not a Gold evaluation case."
+}
