@@ -12,6 +12,10 @@ from boss.config import BossConfig, load_boss_config
 T = TypeVar("T", bound=BaseModel)
 
 
+# Groq shut down llama-3.3-70b-versatile on 16 August 2026 and recommends this model instead
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+
 def create_boss_llm(cfg: Optional[BossConfig] = None) -> BaseChatModel:
     """Create the chat model for Boss synthesis and Critic evaluation."""
     config = cfg or load_boss_config()
@@ -23,7 +27,7 @@ def create_boss_llm(cfg: Optional[BossConfig] = None) -> BaseChatModel:
         from langchain_groq import ChatGroq
 
         return ChatGroq(
-            model=config.llm_model or "llama-3.3-70b-versatile",
+            model=config.llm_model or DEFAULT_GROQ_MODEL,
             api_key=config.groq_api_key,
             temperature=0,
         )

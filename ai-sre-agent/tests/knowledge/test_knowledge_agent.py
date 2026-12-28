@@ -55,6 +55,7 @@ def make_config():
     return KnowledgeConfig(
         pg_host="localhost", pg_port=5433, pg_db="fintech", admin_user="fintech", admin_password="admin-secret",
         readonly_user="sre_readonly", readonly_password="reader-secret", gemini_api_key="key-secret",
+        openai_api_key="openai-secret",
     )
 
 
@@ -217,6 +218,11 @@ def test_prompt_contains_alert_question_and_sections():
     assert "Firing alert: ServiceDown" in human[1] and "why?" in human[1] and "[1] text" in human[1]
 
 
+def test_prompt_keeps_do_not_steps():
+    system, _ = build_messages("how to resend messages from clearing.dlq", None, "[1] text")
+    assert "do not send it again" in system[1] and "the engineer decides" in system[1]
+
+
 def test_agent_returns_full_report():
     agent = make_agent(make_answer())
     report = agent.answer("payments fail", alert_name="HighHttp5xxRate")
@@ -232,11 +238,12 @@ def test_alert_name_alone_is_enough_but_nothing_is_not():
         make_agent(make_answer()).answer("  ")
 
 
-@pytest.mark.parametrize("result", [RuntimeError("429 quota, key=key-secret"), None])
+@pytest.mark.parametrize("result", [RuntimeError("429 quota, key=key-secret openai=openai-secret"), None])
 def test_llm_failure_still_shows_the_documents_and_hides_the_key(result):
     report = make_agent(result).answer("payments fail")
     assert report.answer_found is False
     assert "llm" in report.errors and "key-secret" not in report.errors["llm"]
+    assert "openai-secret" not in report.errors["llm"]
     assert len(report.documents_used) == 2
 
 

@@ -32,6 +32,44 @@ def test_infer_service_from_alert_and_hint() -> None:
     assert agent._infer_service("ServiceDown", "clearing-service", "") == "clearing-service"
 
 
+def _container_findings(**container: Any) -> list[str]:
+    item = {"found": True, "name": "fintech-ledger-service", "running": False, "restart_count": 0, **container}
+    findings, _ = agent._summarize_findings({}, {}, {}, {"items": [item]}, {})
+    return findings
+
+
+def test_exit_code_137_is_an_oom_kill_only_when_docker_says_so() -> None:
+    oom = _container_findings(oom_killed=True, exit_code=137)
+    assert any("OOM kill" in f and "OOMKilled=true" in f for f in oom)
+
+    killed = _container_findings(oom_killed=False, exit_code=137)
+    assert any("SIGKILL" in f and "not an OOM kill" in f for f in killed)
+    assert not any("suffered an OOM kill" in f for f in killed)
+
+
+def test_dlq_reason_is_read_from_the_clearing_logs() -> None:
+    logs = {
+        "error_logs": {
+            "clearing-service": [
+                {"message": "Routing poison message to clearing.dlq key=abc reason=Ledger reconciliation failed"},
+                {"message": "Routing poison message to clearing.dlq key=def reason=Ledger reconciliation failed"},
+                {"message": "java.net.SocketTimeoutException: Read timed out"},
+            ]
+        }
+    }
+    db_evidence = {"clearing_dlq": {"dlq_by_status": [{"status": "PENDING_REVIEW", "count": 2}]}}
+    findings, _ = agent._summarize_findings({}, logs, db_evidence, {}, {})
+
+    assert any("always 'Routed to clearing.dlq'" in f for f in findings)
+    assert "Reasons for DLQ messages in the clearing-service logs: Ledger reconciliation failed." in findings
+
+
+def test_default_groq_model_is_not_shut_down() -> None:
+    from boss import llm as boss_llm
+
+    assert agent.DEFAULT_GROQ_MODEL == boss_llm.DEFAULT_GROQ_MODEL == "openai/gpt-oss-120b"
+
+
 def test_investigate_detects_oom_kill_and_combines_sources() -> None:
     metrics_snapshot = {
         "service_filter": "payment-service",

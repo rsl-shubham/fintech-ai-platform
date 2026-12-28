@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Optional
 
 import pytest
@@ -238,5 +239,7 @@ def test_boss_survives_single_agent_exception() -> None:
 
 
 def test_create_checkpointer_requires_reachable_redis_when_not_memory() -> None:
+    # Port 1 is never a Redis server, so this test does not depend on a local fintech-redis container
+    unreachable = replace(_cfg(), redis_port=1, redis_url="redis://localhost:1/0")
     with pytest.raises(RuntimeError, match="Failed to initialize Redis checkpointer"):
-        create_checkpointer(_cfg(), use_memory=False)
+        create_checkpointer(unreachable, use_memory=False)

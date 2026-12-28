@@ -14,6 +14,7 @@ from boss.models import (
     KnowledgeResult,
     KnowledgeStep,
 )
+from boss.sanitize import clean_evidence
 
 CORE_SERVICES = ("payment-service", "ledger-service", "clearing-service")
 
@@ -63,8 +64,25 @@ class KnowledgePort(Protocol):
 class RealInvestigatorAdapter:
     """Adapter wrapping ai-sre-agent/investigator/agent.py."""
 
-    def __init__(self, mode: str = "deterministic") -> None:
+    def __init__(self, mode: str = "deterministic", secrets: Optional[list[str]] = None) -> None:
         self._mode = mode if mode in {"deterministic", "llm"} else "deterministic"
+        self._secrets = secrets
+
+    def _get_secrets(self) -> list[str]:
+        """Passwords and API keys of the Investigator, so they never reach Boss or its LLM."""
+        if self._secrets is None:
+            try:
+                from investigator.config import load_investigator_config
+
+                cfg = load_investigator_config()
+                self._secrets = [
+                    value
+                    for value in (cfg.pg_password, cfg.groq_api_key, cfg.openai_api_key, cfg.gemini_api_key)
+                    if value
+                ]
+            except Exception:
+                self._secrets = []
+        return self._secrets
 
     def investigate(
         self,
@@ -90,7 +108,9 @@ class RealInvestigatorAdapter:
                 query_hint=query_hint,
                 minutes=minutes,
             )
-        return InvestigatorResult.model_validate(report.model_dump())
+        # Real logs and rows can hold card numbers, passwords or a lot of text: clean them first
+        cleaned = clean_evidence(report.model_dump(), self._get_secrets())
+        return InvestigatorResult.model_validate(cleaned)
 
 
 class RealKnowledgeAdapter:
