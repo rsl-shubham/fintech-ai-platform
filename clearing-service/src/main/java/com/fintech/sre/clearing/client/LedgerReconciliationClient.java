@@ -54,12 +54,12 @@ public class LedgerReconciliationClient {
 
     public SettlementReconciliationSummary reconcileSettlementBatch(UUID batchId, String correlationId) {
         try {
-            RestClient.RequestHeadersSpec<?> spec = restClient.get()
+            RestClient.RequestHeadersSpec<?> request = restClient.get()
                     .uri("/api/v1/settlements/{id}/reconcile", batchId);
             if (correlationId != null && !correlationId.isBlank()) {
-                spec = spec.header("X-Correlation-Id", correlationId);
+                request = request.header("X-Correlation-Id", correlationId);
             }
-            SettlementReconciliationSummary summary = spec.retrieve().body(SettlementReconciliationSummary.class);
+            SettlementReconciliationSummary summary = request.retrieve().body(SettlementReconciliationSummary.class);
             meterRegistry.counter("fintech.downstream.calls.total", "target", "ledger-service", "status", "ok")
                     .increment();
             return summary;

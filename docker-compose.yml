@@ -32,7 +32,7 @@ services:
       start_period: 30s
 
   redis:
-    image: redis:7.4-alpine
+    image: redis/redis-stack-server:7.4.0-v1
     container_name: fintech-redis
     profiles: ["infra", "target"]
     ports:
@@ -269,6 +269,53 @@ services:
     depends_on:
       - prometheus
       - loki
+    networks:
+      - fintech-network
+
+  # ─────────────────────────────────────────────────────────────
+  # AI SRE AGENTS (Boss Coordinator + Streamlit Dashboard)
+  # ─────────────────────────────────────────────────────────────
+  boss-agent:
+    build:
+      context: .
+      dockerfile: ai-sre-agent/Dockerfile
+    container_name: fintech-boss-agent
+    profiles: ["agents"]
+    ports:
+      - "${BOSS_PORT:-8090}:8090"
+    env_file:
+      - .env
+    environment:
+      PG_HOST: postgres
+      POSTGRES_HOST_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      BOSS_PORT: 8090
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - fintech-network
+
+  sre-dashboard:
+    build:
+      context: .
+      dockerfile: ai-sre-agent/Dockerfile
+    container_name: fintech-sre-dashboard
+    profiles: ["agents"]
+    command: ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    ports:
+      - "8501:8501"
+    environment:
+      BOSS_API_URL: http://boss-agent:8090
+    depends_on:
+      - boss-agent
     networks:
       - fintech-network
 

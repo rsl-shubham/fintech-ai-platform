@@ -44,9 +44,9 @@ The three services talk in two ways depending on whether an answer is needed imm
 1. **Metrics & Alerts:** Each Java service exposes Spring Actuator metrics at `/actuator/prometheus`. **Prometheus** scrapes them every 10 seconds and evaluates alert rules. Firing alerts go to **Alertmanager**.
 2. **Logs:** Services emit structured JSON logs (**ECS format**). **Grafana Alloy** collects container and file logs and ships them to **Loki**. **Grafana** displays dashboards for both metrics and logs.
 3. **AI SRE Agents (`ai-sre-agent/`):**
-   - **Investigator Agent (`investigator/`):** Read-only detective that checks live Prometheus metrics, Loki logs, PostgreSQL tables, and Docker container state.
+   - **Investigator Agent (`investigator/`):** Collects evidence from live Prometheus metrics, Loki logs, PostgreSQL tables, and Docker container state.
    - **Knowledge Agent (`knowledge/`):** Searches written runbooks and past incident docs using vector search (RAG) to recommend standard fixes.
-   - **Boss Agent (`boss/`):** Coordinates the Investigator and Knowledge agents, verifies evidence confidence, and asks a human engineer before any remediation action is taken.
+   - **Boss Agent (`boss/`):** Coordinates the Investigator and Knowledge agents, scores the evidence, and records the engineer’s decision about the proposed fix.
 
 ---
 
@@ -57,3 +57,9 @@ The three services talk in two ways depending on whether an answer is needed imm
 - **Transactional Outbox Pattern:** Instead of writing to PostgreSQL and sending a Kafka message separately (where one might fail), the service saves an event row into its own `outbox_events` table in the same database transaction, and a background relay reliably publishes it to Kafka.
 - **Read-Only SRE Role (`sre_readonly`):** A restricted PostgreSQL user that can only run `SELECT` queries, preventing diagnostic tools or AI agents from accidentally changing financial records.
 - **RAG (Retrieval-Augmented Generation):** Searching an internal document store (via `pgvector` embeddings) for relevant runbook sections before asking an LLM to write an answer, so advice stays grounded in real playbooks.
+
+## Finding the code for a request
+
+In each Java service, start in `controller/` to find the HTTP route. Follow its call into `service/` for business rules and `repository/` for database access. Objects under `dto/` describe request and response fields. The SQL files in `src/main/resources/db/migration/` define the tables.
+
+To trace an incident, start with `ai-sre-agent/boss/server.py`. It accepts the alert and passes it to the workflow in `boss/agent.py`. The adapters call Investigator for live evidence and Knowledge for relevant documents. The dashboard reads the resulting report through the same HTTP API.

@@ -1,6 +1,5 @@
 """
-Vector Store — Topics 3 + 4
-Stores embedded chunks in PostgreSQL + pgvector.
+Vector Store stores embedded chunks in PostgreSQL + pgvector.
 Supports three search modes:
   - Vector search  (cosine similarity — searches by meaning)
   - Keyword search  (PostgreSQL full-text search — searches by exact words)
@@ -69,16 +68,16 @@ def connect_readonly(cfg=None):
 
 def create_table(conn):
     """Create the rag.chunks table with vector and full-text search columns."""
-    cur = conn.cursor()
+    cursor = conn.cursor()
 
     # Ensure pgvector extension exists
-    cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+    cursor.execute("CREATE EXTENSION IF NOT EXISTS vector;")
 
     # Ensure rag schema exists
-    cur.execute(f"CREATE SCHEMA IF NOT EXISTS {DB_SCHEMA};")
+    cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {DB_SCHEMA};")
 
     # Create the chunks table
-    cur.execute(f"""
+    cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.{TABLE_NAME} (
             id          SERIAL PRIMARY KEY,
             source      TEXT NOT NULL,
@@ -90,14 +89,14 @@ def create_table(conn):
     """)
 
     # GIN index for fast full-text search (like an index in a book for keywords)
-    cur.execute(f"""
+    cursor.execute(f"""
         CREATE INDEX IF NOT EXISTS idx_chunks_search_text
         ON {DB_SCHEMA}.{TABLE_NAME}
         USING GIN (search_text);
     """)
 
     print(f"Table {DB_SCHEMA}.{TABLE_NAME} is ready (with full-text search).")
-    cur.close()
+    cursor.close()
 
 
 # ── Store ──────────────────────────────────────────────
@@ -108,11 +107,11 @@ def store_chunks(conn, chunks):
     Each chunk dict must have: content, metadata (source_file, section_heading), embedding.
     Also builds the tsvector column for keyword search.
     """
-    cur = conn.cursor()
+    cursor = conn.cursor()
 
     for chunk in chunks:
         meta = chunk["metadata"]
-        cur.execute(
+        cursor.execute(
             f"""
             INSERT INTO {DB_SCHEMA}.{TABLE_NAME}
                 (source, section, content, embedding, search_text)
@@ -128,19 +127,19 @@ def store_chunks(conn, chunks):
         )
 
     print(f"Stored {len(chunks)} chunks in {DB_SCHEMA}.{TABLE_NAME}.")
-    cur.close()
+    cursor.close()
 
 
-# ── Vector Search (Topic 3) ───────────────────────────
+# ── Vector Search ───────────────────────────
 
 def vector_search(conn, query_embedding, top_k=5):
     """
     Find the top_k most similar chunks by meaning (cosine distance).
     Returns list of dicts with: id, source, section, content, distance, similarity.
     """
-    cur = conn.cursor()
+    cursor = conn.cursor()
 
-    cur.execute(
+    cursor.execute(
         f"""
         SELECT id, source, section, content,
                embedding <=> %s::vector AS distance
@@ -152,7 +151,7 @@ def vector_search(conn, query_embedding, top_k=5):
     )
 
     results = []
-    for row in cur.fetchall():
+    for row in cursor.fetchall():
         results.append({
             "id":         row[0],
             "source":     row[1],
@@ -162,17 +161,16 @@ def vector_search(conn, query_embedding, top_k=5):
             "similarity": round(1 - row[4], 4),
         })
 
-    cur.close()
+    cursor.close()
     return results
 
 
-# Keep old name working (Topic 3 code calls search())
 def search(conn, query_embedding, top_k=5):
     """Alias for vector_search — keeps old code working."""
     return vector_search(conn, query_embedding, top_k)
 
 
-# ── Keyword Search (Topic 4 — new) ────────────────────
+# ── Keyword Search ────────────────────
 
 def keyword_search(conn, query_text, top_k=5):
     """
@@ -185,12 +183,12 @@ def keyword_search(conn, query_text, top_k=5):
 
     Returns list of dicts with: id, source, section, content, rank.
     """
-    cur = conn.cursor()
+    cursor = conn.cursor()
 
     # Join words with 'or' so any word can match (not all required)
     or_query = " or ".join(query_text.split())
 
-    cur.execute(
+    cursor.execute(
         f"""
         SELECT id, source, section, content,
                ts_rank(search_text, websearch_to_tsquery('english', %s)) AS rank
@@ -203,7 +201,7 @@ def keyword_search(conn, query_text, top_k=5):
     )
 
     results = []
-    for row in cur.fetchall():
+    for row in cursor.fetchall():
         results.append({
             "id":      row[0],
             "source":  row[1],
@@ -212,11 +210,11 @@ def keyword_search(conn, query_text, top_k=5):
             "rank":    row[4],
         })
 
-    cur.close()
+    cursor.close()
     return results
 
 
-# ── Hybrid Search with RRF (Topic 4 — new) ────────────
+# ── Hybrid Search with RRF ────────────
 
 def hybrid_search(conn, query_embedding, query_text, top_k=5):
     """
@@ -287,8 +285,8 @@ def get_document_sections(conn, source):
     All chunks of one document, in their original order.
     Returns list of dicts with: section, content.
     """
-    cur = conn.cursor()
-    cur.execute(
+    cursor = conn.cursor()
+    cursor.execute(
         f"""
         SELECT section, content
         FROM {DB_SCHEMA}.{TABLE_NAME}
@@ -297,8 +295,8 @@ def get_document_sections(conn, source):
         """,
         (source,),
     )
-    sections = [{"section": row[0], "content": row[1]} for row in cur.fetchall()]
-    cur.close()
+    sections = [{"section": row[0], "content": row[1]} for row in cursor.fetchall()]
+    cursor.close()
     return sections
 
 
@@ -306,26 +304,26 @@ def get_document_sections(conn, source):
 
 def count_chunks(conn):
     """Count how many chunks are stored."""
-    cur = conn.cursor()
-    cur.execute(f"SELECT COUNT(*) FROM {DB_SCHEMA}.{TABLE_NAME};")
-    count = cur.fetchone()[0]
-    cur.close()
+    cursor = conn.cursor()
+    cursor.execute(f"SELECT COUNT(*) FROM {DB_SCHEMA}.{TABLE_NAME};")
+    count = cursor.fetchone()[0]
+    cursor.close()
     return count
 
 
 def clear_chunks(conn):
     """Delete all chunks. Use when re-embedding after switching models."""
-    cur = conn.cursor()
-    cur.execute(f"DELETE FROM {DB_SCHEMA}.{TABLE_NAME};")
-    cur.close()
+    cursor = conn.cursor()
+    cursor.execute(f"DELETE FROM {DB_SCHEMA}.{TABLE_NAME};")
+    cursor.close()
     print(f"Cleared all chunks from {DB_SCHEMA}.{TABLE_NAME}.")
 
 
 def reset_table(conn):
     """Drop and recreate the table. Use when the table schema has changed."""
-    cur = conn.cursor()
-    cur.execute(f"DROP TABLE IF EXISTS {DB_SCHEMA}.{TABLE_NAME};")
-    cur.close()
+    cursor = conn.cursor()
+    cursor.execute(f"DROP TABLE IF EXISTS {DB_SCHEMA}.{TABLE_NAME};")
+    cursor.close()
     print(f"Dropped table {DB_SCHEMA}.{TABLE_NAME}.")
     create_table(conn)
 

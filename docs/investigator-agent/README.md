@@ -1,6 +1,6 @@
 # Investigator Agent
 
-The **Investigator Agent** (`ai-sre-agent/investigator/`) is a read-only Python agent that gathers live diagnostic evidence from **Prometheus**, **Loki**, **PostgreSQL**, and **Docker** when an alert fires or an engineer asks about an issue.
+The **Investigator Agent** (`ai-sre-agent/investigator/`) is a read-only Python agent that gathers live diagnostic evidence from **Prometheus**, **Loki**, **PostgreSQL**, and **Docker** when an alert fires or an engineer asks about an issue. By default it runs a fixed set of checks. In language-model mode, the model chooses which evidence to request.
 
 ---
 

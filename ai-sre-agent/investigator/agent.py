@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional, Sequence
@@ -220,6 +221,25 @@ def _collect_containers(
     }
 
 
+_DLQ_REASON_PATTERN = re.compile(r"Routing poison message to \S+ key=(\S*) reason=([^\"\n]+)")
+
+
+def _dlq_reasons_from_logs(logs: dict[str, Any], limit: int = 3) -> list[str]:
+    """
+    Read the real DLQ reasons from clearing-service logs. ClearingService logs
+    'Routing poison message to clearing.dlq key=... reason=...' before it sends a message to the DLQ.
+    """
+    reasons: list[str] = []
+    for entries in (logs.get("error_logs") or {}).values():
+        for entry in entries or []:
+            match = _DLQ_REASON_PATTERN.search(str(entry.get("message") or ""))
+            if match:
+                reason = match.group(2).strip()[:200]
+                if reason not in reasons:
+                    reasons.append(reason)
+    return reasons[:limit]
+
+
 def _summarize_findings(
     metrics: dict[str, Any],
     logs: dict[str, Any],
@@ -278,10 +298,17 @@ def _summarize_findings(
         if item.get("found") is False:
             continue
         name = item.get("name") or item.get("service") or "container"
-        if item.get("oom_killed") or item.get("exit_code") == 137:
+        if item.get("oom_killed"):
             findings.append(
-                f"Container {name} suffered an OOM kill (exit_code={item.get('exit_code')}, "
+                f"Container {name} suffered an OOM kill (OOMKilled=true, exit_code={item.get('exit_code')}, "
                 f"restarts={item.get('restart_count')})."
+            )
+        elif item.get("exit_code") == 137:
+            # 137 only means the process got SIGKILL. Without OOMKilled=true it was killed by
+            # something else, such as docker kill or a stop timeout, so it is not an OOM kill.
+            findings.append(
+                f"Container {name} was killed with SIGKILL (exit_code=137) but OOMKilled=false, "
+                f"so it was not an OOM kill (restarts={item.get('restart_count')})."
             )
         elif not item.get("running", True):
             findings.append(
@@ -303,7 +330,14 @@ def _summarize_findings(
     dlq_by_status = clearing_dlq.get("dlq_by_status") or []
     total_dlq = sum(row.get("count", 0) for row in dlq_by_status)
     if total_dlq > 0:
-        findings.append(f"Clearing DLQ contains {total_dlq} record(s) in clearing.dlq_records.")
+        findings.append(
+            f"Clearing DLQ contains {total_dlq} record(s) in clearing.dlq_records. Their error_reason is "
+            "always 'Routed to clearing.dlq'; the real reason is in the clearing-service log line "
+            "'Routing poison message'."
+        )
+    dlq_reasons = _dlq_reasons_from_logs(logs)
+    if dlq_reasons:
+        findings.append("Reasons for DLQ messages in the clearing-service logs: " + "; ".join(dlq_reasons) + ".")
     rejected_batches = clearing_dlq.get("rejected_clearing_batches") or []
     if rejected_batches:
         findings.append(f"Found {len(rejected_batches)} rejected ISO 20022 clearing batch(es).")
@@ -396,6 +430,10 @@ Your job is to gather live evidence using your @tool functions. Follow these rul
    - Bullet points (starting with "- ") listing each concrete finding with exact numbers/errors observed."""
 
 
+# Groq shut down llama-3.3-70b-versatile on 16 August 2026 and recommends this model instead
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+
 def create_investigator_llm(cfg: Optional[InvestigatorConfig] = None) -> BaseChatModel:
     """Create the chat model for Investigator LLM-driven tool selection."""
     config = cfg or load_investigator_config()
@@ -407,7 +445,7 @@ def create_investigator_llm(cfg: Optional[InvestigatorConfig] = None) -> BaseCha
         from langchain_groq import ChatGroq
 
         return ChatGroq(
-            model=config.llm_model or "llama-3.3-70b-versatile",
+            model=config.llm_model or DEFAULT_GROQ_MODEL,
             api_key=config.groq_api_key,
             temperature=0,
         )

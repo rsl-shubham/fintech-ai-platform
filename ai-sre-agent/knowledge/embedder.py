@@ -1,6 +1,5 @@
 """
-Embedder — Topic 2
-Converts text chunks into numerical vectors using an embedding model.
+Embedder converts text chunks into numerical vectors using an embedding model.
 
 What this does:
   1. Loads the embedding model (all-MiniLM-L6-v2) — downloads it once, cached after that
@@ -39,9 +38,9 @@ def load_model():
     from sentence_transformers import SentenceTransformer
 
     print(f"Loading embedding model: {EMBEDDING_MODEL}")
-    start = time.time()
+    start = time.perf_counter()
     model = SentenceTransformer(EMBEDDING_MODEL)
-    elapsed = time.time() - start
+    elapsed = time.perf_counter() - start
     print(f"Model loaded in {elapsed:.1f}s")
 
     return model
@@ -65,7 +64,7 @@ def embed_texts(model, texts: list[str]) -> list[list[float]]:
         list of vectors — each vector is a list of 384 floats
     """
     print(f"Embedding {len(texts)} texts...")
-    start = time.time()
+    start = time.perf_counter()
 
     # model.encode() is the core function:
     #   - It takes a list of strings
@@ -78,7 +77,7 @@ def embed_texts(model, texts: list[str]) -> list[list[float]]:
         batch_size=32,
     )
 
-    elapsed = time.time() - start
+    elapsed = time.perf_counter() - start
     print(f"Embedded {len(texts)} texts in {elapsed:.1f}s")
 
     # Convert from numpy arrays to plain Python lists (easier to store later)
@@ -141,7 +140,8 @@ if __name__ == "__main__":
     print("=" * 60)
     print("STEP 2: Embedding chunks")
     print("=" * 60)
-    chunks = embed_chunks(chunks)
+    model = load_model()
+    chunks = embed_chunks(chunks, model)
 
     # Step 3: Verify the results
     print("\n" + "=" * 60)
@@ -170,8 +170,6 @@ if __name__ == "__main__":
     print("STEP 4: Similarity test")
     print("=" * 60)
     print("Testing: does searching by meaning actually work?\n")
-
-    model = load_model()
 
     # Embed a search query
     query = "how to fix out of memory error"

@@ -9,16 +9,10 @@ $PidsFile = Join-Path $LogsDir "pids.json"
 
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 
-$Java17 = "C:\Users\dell\.jdks\ms-17.0.21.0.2\bin\java.exe"
-$JavaExe = if (Test-Path $Java17) { $Java17 } else { "java" }
+$JavaExe = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME "bin/java.exe" } else { "java" }
 
-# Stop previously started local services if running
 if (Test-Path $PidsFile) {
-    $oldPids = Get-Content $PidsFile -Raw | ConvertFrom-Json
-    foreach ($entry in $oldPids) {
-        Stop-Process -Id $entry.pid -Force -ErrorAction SilentlyContinue
-    }
-    Remove-Item $PidsFile -Force -ErrorAction SilentlyContinue
+    & (Join-Path $RootDir "stop-local.ps1")
 }
 
 function Start-FintechService {
@@ -35,7 +29,7 @@ function Start-FintechService {
     $stdoutFile = Join-Path $LogsDir "$Name-stdout.log"
     $stderrFile = Join-Path $LogsDir "$Name-stderr.log"
 
-    $argsList = @(
+    $javaArguments = @(
         "-Xms64m",
         "-Xmx192m",
         "-jar", $jar,
@@ -43,16 +37,16 @@ function Start-FintechService {
         "--logging.structured.format.file=ecs"
     )
 
-    $proc = Start-Process -FilePath $JavaExe `
-        -ArgumentList $argsList `
+    $serviceProcess = Start-Process -FilePath $JavaExe `
+        -ArgumentList $javaArguments `
         -WorkingDirectory $RootDir `
         -RedirectStandardOutput $stdoutFile `
         -RedirectStandardError $stderrFile `
         -WindowStyle Hidden `
         -PassThru
 
-    Write-Host "Started $Name (PID $($proc.Id), port $Port)"
-    return [PSCustomObject]@{ name = $Name; port = $Port; pid = $proc.Id }
+    Write-Host "Started $Name (PID $($serviceProcess.Id), port $Port)"
+    return [PSCustomObject]@{ name = $Name; port = $Port; pid = $serviceProcess.Id }
 }
 
 function Wait-ForHealth {
@@ -65,8 +59,8 @@ function Wait-ForHealth {
     $url = "http://localhost:$Port/actuator/health"
     while ((Get-Date) -lt $deadline) {
         try {
-            $resp = Invoke-RestMethod -Uri $url -TimeoutSec 2
-            if ($resp.status -eq "UP") {
+            $healthResponse = Invoke-RestMethod -Uri $url -TimeoutSec 2
+            if ($healthResponse.status -eq "UP") {
                 return "UP"
             }
         } catch {
@@ -85,8 +79,8 @@ $services = @(
     @{ Name = "clearing-service"; Port = 8083 }
 )
 
-foreach ($svc in $services) {
-    $started += Start-FintechService -Name $svc.Name -Port $svc.Port
+foreach ($service in $services) {
+    $started += Start-FintechService -Name $service.Name -Port $service.Port
 }
 
 $started | ConvertTo-Json | Set-Content -Path $PidsFile -Encoding UTF8

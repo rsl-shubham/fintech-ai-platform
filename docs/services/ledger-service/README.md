@@ -13,7 +13,7 @@
 - **Double-Entry Bookkeeping:** Records every transaction as balanced `DEBIT` and `CREDIT` lines (`sum(debits) == sum(credits)`).
 - **Imbalance Rejection:** Rejects unbalanced journal entries with HTTP `422` (`LEDGER_IMBALANCE`) and increments `fintech_ledger_imbalance_rejected_total`.
 - **Reconciliation:** Verifies whether all entries globally—or for a specific settlement batch—are balanced.
-- **Merchant Settlements:** Calculates platform fees, creates payout batches (`Tp+0` / `Tp+1`), and triggers bank clearing.
+- **Merchant Settlements:** Calculates fees in the smallest unit of the currency, creates payout batches (`Tp+0` / `Tp+1`), and triggers bank clearing.
 
 ---
 

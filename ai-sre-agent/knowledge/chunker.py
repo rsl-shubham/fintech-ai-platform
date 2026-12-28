@@ -1,6 +1,5 @@
 """
-Document Chunker — Topic 1
-Splits markdown documents into chunks by section (## headings).
+Document Chunker splits markdown documents into chunks by section (## headings).
 Each chunk = one section with metadata for tracing back to the source.
 Handles runbooks, post-mortems, architecture docs, and FAQs.
 """
@@ -16,7 +15,7 @@ def extract_title(text: str) -> str:
     """Extract the document title from the first # heading (not ## or ###)."""
     for line in text.split("\n"):
         line = line.strip()
-        if line.startswith("# ") and not line.startswith("## "):
+        if line.startswith("# "):
             return line.lstrip("# ").strip()
     return "Untitled"
 
@@ -47,23 +46,23 @@ def split_large_section(text: str) -> list[str]:
     chunks = []
     current_chunk = ""
 
-    for para in paragraphs:
-        para = para.strip()
-        if not para:
+    for paragraph in paragraphs:
+        paragraph = paragraph.strip()
+        if not paragraph:
             continue
 
-        if len(current_chunk) + len(para) + 2 > MAX_CHUNK_SIZE:
+        if len(current_chunk) + len(paragraph) + 2 > MAX_CHUNK_SIZE:
             if current_chunk:
                 chunks.append(current_chunk.strip())
                 # Keep overlap from the end of the current chunk
-                overlap = current_chunk[-CHUNK_OVERLAP:] if len(current_chunk) > CHUNK_OVERLAP else current_chunk
-                current_chunk = overlap + "\n\n" + para
+                overlap = current_chunk[-CHUNK_OVERLAP:]
+                current_chunk = overlap + "\n\n" + paragraph
             else:
                 # Single paragraph exceeds limit — take it as-is
-                chunks.append(para)
+                chunks.append(paragraph)
                 current_chunk = ""
         else:
-            current_chunk = current_chunk + "\n\n" + para if current_chunk else para
+            current_chunk = current_chunk + "\n\n" + paragraph if current_chunk else paragraph
 
     if current_chunk.strip():
         chunks.append(current_chunk.strip())
@@ -72,48 +71,28 @@ def split_large_section(text: str) -> list[str]:
 
 
 def chunk_document(file_path: str) -> list[dict]:
-    """
-    Chunk a single markdown runbook into sections with metadata.
-    Returns a list of chunk dicts with 'content' and 'metadata'.
-    """
-    with open(file_path, "r") as f:
-        text = f.read()
+    """Split a Markdown file into searchable sections with stable source and part labels."""
+    with open(file_path, encoding="utf-8") as document:
+        text = document.read()
 
     title = extract_title(text)
-    sections = split_by_headings(text)
     file_name = os.path.basename(file_path)
-
     chunks = []
-    chunk_index = 0
-
-    for heading, content in sections:
-        full_content = f"{heading}\n\n{content}"
-
-        if len(full_content) <= MAX_CHUNK_SIZE:
+    for heading, content in split_by_headings(text):
+        section_text = f"{heading}\n\n{content}"
+        oversized = len(section_text) > MAX_CHUNK_SIZE
+        parts = split_large_section(section_text) if oversized else [section_text]
+        for part_number, part_text in enumerate(parts, start=1):
+            section_heading = f"{heading} (part {part_number})" if oversized else heading
             chunks.append({
-                "content": full_content,
+                "content": part_text,
                 "metadata": {
                     "document_title": title,
-                    "section_heading": heading,
+                    "section_heading": section_heading,
                     "source_file": file_name,
-                    "chunk_index": chunk_index,
+                    "chunk_index": len(chunks),
                 },
             })
-            chunk_index += 1
-        else:
-            # Oversized section — split with recursive fallback
-            sub_chunks = split_large_section(full_content)
-            for j, sub in enumerate(sub_chunks):
-                chunks.append({
-                    "content": sub,
-                    "metadata": {
-                        "document_title": title,
-                        "section_heading": f"{heading} (part {j + 1})",
-                        "source_file": file_name,
-                        "chunk_index": chunk_index,
-                    },
-                })
-                chunk_index += 1
 
     return chunks
 

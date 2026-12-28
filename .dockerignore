@@ -13,3 +13,7 @@
 .env
 .env.*
 infra/postgres/data/
+ai-sre-agent/.venv/
+ai-sre-agent/.pytest_cache/
+**/__pycache__/
+*.py[cod]

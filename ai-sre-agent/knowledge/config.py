@@ -66,6 +66,8 @@ ALERT_RUNBOOKS = {
 
 # ── LLM ────────────────────────────────────────────────
 DEFAULT_LLM_MODEL = "gemini-3.5-flash-lite"   # change it with KNOWLEDGE_LLM_MODEL in .env
+# OpenAI shuts down gpt-4o-mini on 14 January 2027 and recommends gpt-6-luna instead
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 LLM_TIMEOUT_SECONDS = 60
 LLM_MAX_RETRIES = 3
 
@@ -82,8 +84,10 @@ class KnowledgeConfig:
     readonly_user: str
     readonly_password: str = field(repr=False)
     statement_timeout_ms: int = 5000     # a search that takes longer is cancelled
+    llm_provider: str = "gemini"
     llm_model: str = DEFAULT_LLM_MODEL
-    gemini_api_key: Optional[str] = field(default=None, repr=False)   # only needed for answers, not for search
+    openai_api_key: Optional[str] = field(default=None, repr=False)
+    gemini_api_key: Optional[str] = field(default=None, repr=False)
 
 
 def _required(name: str, env_file: Path) -> str:
@@ -97,6 +101,14 @@ def _required(name: str, env_file: Path) -> str:
     return value
 
 
+def _resolve_llm_provider(raw_provider: str, openai_api_key: Optional[str]) -> str:
+    """'auto' uses OpenAI when its key is set, otherwise Gemini."""
+    provider = raw_provider.strip().lower()
+    if provider == "auto":
+        return "openai" if openai_api_key else "gemini"
+    return provider
+
+
 def load_knowledge_config(env_file: Optional[Path] = None) -> KnowledgeConfig:
     """
     Read the settings from .env.
@@ -106,6 +118,8 @@ def load_knowledge_config(env_file: Optional[Path] = None) -> KnowledgeConfig:
     if target.exists():
         load_dotenv(dotenv_path=target, override=False)
 
+    openai_api_key = os.getenv("OPENAI_API_KEY") or None
+    provider = _resolve_llm_provider(os.getenv("KNOWLEDGE_LLM_PROVIDER") or "auto", openai_api_key)
     return KnowledgeConfig(
         pg_host=os.getenv("PG_HOST", "localhost"),
         pg_port=int(os.getenv("POSTGRES_HOST_PORT", "5433")),
@@ -114,6 +128,8 @@ def load_knowledge_config(env_file: Optional[Path] = None) -> KnowledgeConfig:
         admin_password=_required("POSTGRES_PASSWORD", target),
         readonly_user=os.getenv("SRE_READONLY_USER", "sre_readonly"),
         readonly_password=_required("SRE_READONLY_PASSWORD", target),
-        llm_model=os.getenv("KNOWLEDGE_LLM_MODEL") or DEFAULT_LLM_MODEL,
+        llm_provider=provider,
+        llm_model=os.getenv("KNOWLEDGE_LLM_MODEL") or (DEFAULT_OPENAI_MODEL if provider == "openai" else DEFAULT_LLM_MODEL),
+        openai_api_key=openai_api_key,
         gemini_api_key=os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or None,
     )

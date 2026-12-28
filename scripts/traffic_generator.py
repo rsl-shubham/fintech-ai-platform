@@ -36,28 +36,28 @@ def _http_json(
     timeout: float = 5.0,
 ) -> tuple[int, dict[str, Any]]:
     """Send an HTTP request and return (status_code, parsed_json_or_raw)."""
-    req_headers = {"Accept": "application/json"}
+    request_headers = {"Accept": "application/json"}
     if headers:
-        req_headers.update(headers)
+        request_headers.update(headers)
 
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
-        req_headers["Content-Type"] = "application/json"
+        request_headers["Content-Type"] = "application/json"
 
-    req = urllib.request.Request(url=url, data=data, headers=req_headers, method=method)
+    request = urllib.request.Request(url=url, data=data, headers=request_headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, _try_json(raw)
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+            return response.status, _parse_response_body(raw)
     except urllib.error.HTTPError as err:
         raw = err.read().decode("utf-8", errors="replace")
-        return err.code, _try_json(raw)
+        return err.code, _parse_response_body(raw)
     except urllib.error.URLError as err:
         return 0, {"error": str(err.reason)}
 
 
-def _try_json(raw: str) -> dict[str, Any]:
+def _parse_response_body(raw: str) -> dict[str, Any]:
     try:
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else {"data": parsed}
@@ -76,7 +76,7 @@ def _run_success_action(base_url: str, rng: random.Random) -> tuple[str, int, st
         ]
     )
     merchant = rng.choice(MERCHANTS)
-    corr_id = f"sim-{uuid.uuid4().hex[:10]}"
+    correlation_id = f"sim-{uuid.uuid4().hex[:10]}"
 
     if choice == "payment_authorize_capture":
         amount = rng.choice([5000, 12500, 25000])
@@ -91,7 +91,7 @@ def _run_success_action(base_url: str, rng: random.Random) -> tuple[str, int, st
             },
             headers={
                 "Idempotency-Key": f"sim-{uuid.uuid4()}",
-                "X-Correlation-Id": corr_id,
+                "X-Correlation-Id": correlation_id,
             },
         )
         payment_id = body.get("id")
@@ -99,17 +99,17 @@ def _run_success_action(base_url: str, rng: random.Random) -> tuple[str, int, st
             cap_status, _ = _http_json(
                 "POST",
                 f"{base_url}/api/v1/payments/{payment_id}/capture",
-                headers={"X-Correlation-Id": corr_id},
+                headers={"X-Correlation-Id": correlation_id},
             )
             return "payment_auth_capture", cap_status, f"merchant={merchant} id={payment_id}"
         return "payment_authorize", status, str(body.get("error") or body.get("message") or "")
 
     if choice == "merchant_and_reconcile":
-        st_m, _ = _http_json("GET", f"{base_url}/api/v1/merchants/{merchant}")
-        st_r, body = _http_json("GET", f"{base_url}/api/v1/ledger/reconcile")
+        merchant_status, _ = _http_json("GET", f"{base_url}/api/v1/merchants/{merchant}")
+        reconciliation_status, body = _http_json("GET", f"{base_url}/api/v1/ledger/reconcile")
         return (
             "merchant_reconcile",
-            st_r if st_m == 200 else st_m,
+            reconciliation_status if merchant_status == 200 else merchant_status,
             f"merchant={merchant} balanced={body.get('balanced')}",
         )
 
@@ -126,7 +126,7 @@ def _run_success_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                 "grossAmountMinor": amount,
                 "feeBps": 150,
             },
-            headers={"X-Correlation-Id": corr_id},
+            headers={"X-Correlation-Id": correlation_id},
         )
         return "settlement_run", status, f"merchant={settle_merchant} batch={body.get('id')}"
 
@@ -149,7 +149,7 @@ def _run_success_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                     }
                 ],
             },
-            headers={"X-Correlation-Id": corr_id},
+            headers={"X-Correlation-Id": correlation_id},
         )
         return "clearing_accept", status, f"msgId={body.get('msgId')} status={body.get('status')}"
 
@@ -180,7 +180,7 @@ def _run_success_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                 },
             ],
         },
-        headers={"X-Correlation-Id": corr_id},
+        headers={"X-Correlation-Id": correlation_id},
     )
     return "ledger_balanced_entry", status, f"tx={tx_id[:8]} amount={amount}"
 
@@ -197,7 +197,7 @@ def _run_failure_action(base_url: str, rng: random.Random) -> tuple[str, int, st
             "pci_scan_violation",
         ]
     )
-    corr_id = f"err-{uuid.uuid4().hex[:10]}"
+    correlation_id = f"err-{uuid.uuid4().hex[:10]}"
 
     if choice == "payment_raw_pan_400":
         status, body = _http_json(
@@ -209,7 +209,7 @@ def _run_failure_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                 "currency": "INR",
                 "cardToken": "4111111111111111",
             },
-            headers={"Idempotency-Key": f"err-{uuid.uuid4()}", "X-Correlation-Id": corr_id},
+            headers={"Idempotency-Key": f"err-{uuid.uuid4()}", "X-Correlation-Id": correlation_id},
         )
         return "fail_raw_pan", status, str(body.get("error") or "")
 
@@ -228,7 +228,7 @@ def _run_failure_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                 "settlementWindow": "Tp+1",
                 "grossAmountMinor": 5000,
             },
-            headers={"X-Correlation-Id": corr_id},
+            headers={"X-Correlation-Id": correlation_id},
         )
         return "fail_unknown_merchant", status, str(body.get("error") or "")
 
@@ -258,7 +258,7 @@ def _run_failure_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                     },
                 ],
             },
-            headers={"X-Correlation-Id": corr_id},
+            headers={"X-Correlation-Id": correlation_id},
         )
         return "fail_ledger_imbalance", status, str(body.get("error") or "")
 
@@ -280,7 +280,7 @@ def _run_failure_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                     }
                 ],
             },
-            headers={"X-Correlation-Id": corr_id},
+            headers={"X-Correlation-Id": correlation_id},
         )
         return "fail_clearing_am17", status, f"code={body.get('rejectionCode')}"
 
@@ -302,7 +302,7 @@ def _run_failure_action(base_url: str, rng: random.Random) -> tuple[str, int, st
                     }
                 ],
             },
-            headers={"X-Correlation-Id": corr_id},
+            headers={"X-Correlation-Id": correlation_id},
         )
         return "fail_clearing_rr05", status, f"code={body.get('rejectionCode')}"
 
@@ -356,9 +356,9 @@ def main() -> int:
         else:
             stats["success"] += 1
 
-        ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        timestamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
         kind = "FAIL" if is_failure else "OK  "
-        print(f"[{ts}] {kind} | {action:<22} | HTTP {status:<3} | {elapsed_ms:6.1f}ms | {detail}", flush=True)
+        print(f"[{timestamp}] {kind} | {action:<22} | HTTP {status:<3} | {elapsed_ms:6.1f}ms | {detail}", flush=True)
 
         sleep_for = max(0.0, args.interval - (time.monotonic() - tick_start))
         if sleep_for > 0 and running and (args.count == 0 or stats["total"] < args.count):

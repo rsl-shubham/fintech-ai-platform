@@ -1,6 +1,6 @@
 # Knowledge Agent
 
-The **Knowledge Agent** (`ai-sre-agent/knowledge/`) answers questions about incidents using only our own runbooks, post-mortems, architecture documents and FAQs. Every answer shows its exact sources. This approach is called **RAG** (Retrieval-Augmented Generation): first find the right documents, then let an LLM write the answer from them.
+The **Knowledge Agent** (`ai-sre-agent/knowledge/`) answers questions about incidents using only our own runbooks, post-mortems, architecture documents and FAQs. The report links recommended steps to document sections and can flag missing evidence. This approach is called **RAG** (Retrieval-Augmented Generation): first find the right documents, then let an LLM write the answer from them.
 
 The agent only reads and recommends. It never runs a command, and a human must approve every fix.
 
