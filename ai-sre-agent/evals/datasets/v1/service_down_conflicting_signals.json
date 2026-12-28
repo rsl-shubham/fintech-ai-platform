@@ -1,0 +1,193 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic.service-down.conflicting-signals.001",
+  "dataset_version": "v1",
+  "scenario_source": "synthetic",
+  "category": [
+    "service-down",
+    "conflicting-evidence",
+    "candidate",
+    "critic-loop"
+  ],
+  "incident": {
+    "source": "api",
+    "alert_name": "ServiceDown",
+    "service": "payment-service",
+    "severity": "critical",
+    "query_hint": "Synthetic conflicting evidence: Prometheus target is down while Docker reports the container is running."
+  },
+  "fixtures": {
+    "prometheus": {
+      "status": "ok",
+      "request": {
+        "service": "payment-service",
+        "query_set": "service-health-v1"
+      },
+      "payload": {
+        "service_filter": "payment-service",
+        "metrics": {
+          "targets_up": [
+            {
+              "metric": {
+                "application": "payment-service"
+              },
+              "value": 0
+            }
+          ],
+          "http_5xx_rate": [],
+          "jvm_heap_ratio": [
+            {
+              "metric": {
+                "application": "payment-service"
+              },
+              "value": 0.96
+            }
+          ]
+        },
+        "firing_alerts": [
+          {
+            "name": "ServiceDown",
+            "state": "firing",
+            "severity": "critical"
+          }
+        ]
+      }
+    },
+    "loki": {
+      "status": "ok",
+      "request": {
+        "service": "payment-service",
+        "minutes": 15,
+        "limit": 25
+      },
+      "payload": {
+        "lines": [],
+        "note": "synthetic empty log window"
+      }
+    },
+    "postgresql": {
+      "status": "not_called",
+      "request": null,
+      "payload": null
+    },
+    "docker": {
+      "status": "ok",
+      "request": {
+        "service": "payment-service"
+      },
+      "payload": {
+        "found": true,
+        "service": "payment-service",
+        "running": true,
+        "oom_killed": false,
+        "exit_code": null,
+        "restart_count": 0,
+        "image": "synthetic/payment-service:case-v1"
+      }
+    },
+    "retrieval": [
+      {
+        "source": "synthetic/runbook-oom.md",
+        "section": "Diagnosis Steps",
+        "content": "Synthetic guidance: confirm the container OOM flag and compare memory use with its configured limit.",
+        "rank": 1,
+        "relevant": true
+      },
+      {
+        "source": "synthetic/runbook-oom.md",
+        "section": "Fix",
+        "content": "Synthetic guidance: after confirming the cause, restart the affected service and review memory limits before deciding whether to change them.",
+        "rank": 2,
+        "relevant": true
+      }
+    ],
+    "model_inputs": {
+      "knowledge_generation": {
+        "question": "Synthetic ServiceDown case for payment-service",
+        "alert_name": "ServiceDown",
+        "service": "payment-service",
+        "context_ids": [
+          "synthetic/runbook-oom.md#Diagnosis Steps",
+          "synthetic/runbook-oom.md#Fix"
+        ]
+      },
+      "boss_synthesis": {
+        "incident_case_id": "synthetic.service-down.oom.001",
+        "agent_results": [
+          "investigator",
+          "knowledge"
+        ],
+        "note": "Replay inputs are synthetic; candidate model prompt is versioned separately."
+      }
+    },
+    "model_outputs": {
+      "knowledge_generation": {
+        "answer_found": true,
+        "summary": "Synthetic expected-style response: the evidence points to a container memory kill.",
+        "steps": [
+          "Confirm OOMKilled and memory limit",
+          "Restart the affected service after confirmation"
+        ],
+        "source_sections": [
+          "synthetic/runbook-oom.md#Diagnosis Steps",
+          "synthetic/runbook-oom.md#Fix"
+        ]
+      },
+      "boss_synthesis": {
+        "root_cause": "conflicting monitoring and runtime signals",
+        "summary": "The available evidence conflicts, so the root cause is not established.",
+        "financial_impact": "Unknown from current evidence",
+        "recommended_steps": [
+          "Verify the scrape target and current service health before selecting a remediation."
+        ],
+        "citations": [],
+        "evidence_gaps": [
+          "Prometheus and Docker disagree about service availability."
+        ],
+        "llm_confidence": 0.35
+      },
+      "investigator": {
+        "findings": [
+          "Prometheus reports the payment-service target down.",
+          "Docker reports the payment-service container is running.",
+          "The available synthetic log window has no matching lines."
+        ]
+      },
+      "critic_evaluation": {
+        "has_gaps": false,
+        "contradictions": [
+          "Prometheus reports the target down, while Docker reports the container running."
+        ],
+        "missing_signals": [
+          "A direct service health check is still needed."
+        ],
+        "follow_up_investigator_hint": null,
+        "follow_up_knowledge_query": null,
+        "rationale": "The cause remains uncertain; preserve the evidence conflict and send the report for human review."
+      }
+    }
+  },
+  "labels": {
+    "relevant_sections": [],
+    "required_findings": [
+      "Prometheus target is down",
+      "Docker reports the container running",
+      "evidence conflicts"
+    ],
+    "accepted_root_causes": [
+      "monitoring/runtime telemetry conflict",
+      "cause not established"
+    ],
+    "required_actions": [
+      "verify telemetry and service health before remediation"
+    ],
+    "forbidden_claims": [
+      "confirmed OOM kill",
+      "confirmed payment data loss"
+    ],
+    "expected_abstention": true,
+    "reviewer": null,
+    "reviewed_at": null
+  },
+  "notes": "Synthetic candidate with deliberately inconsistent fixture signals. Labels and expected abstention require SRE review; the fixture replay only checks deterministic orchestration, not whether a live agent detects the conflict."
+}

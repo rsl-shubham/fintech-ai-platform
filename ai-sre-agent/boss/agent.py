@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+from contextvars import copy_context
+import hashlib
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +15,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from langsmith import traceable
 
 from boss.adapters import (
     InvestigatorPort,
@@ -41,6 +44,44 @@ Rules:
 2. Highlight any missing signals or contradictions in evidence_gaps.
 3. For LedgerImbalanceDetected or payment anomalies, describe financial_impact clearly.
 4. Set llm_confidence between 0.00 and 1.00 reflecting actual evidence strength."""
+
+
+def _trace_config(
+    *,
+    cfg: BossConfig,
+    thread_id: str,
+    operation: str,
+    incident: Optional[IncidentInput] = None,
+    trace_metadata: Optional[dict[str, str | int | float | bool]] = None,
+) -> dict[str, Any]:
+    """Attach stable run labels without copying free-form incident text to metadata."""
+    metadata: dict[str, str | int | float | bool] = {
+        "agent": "boss",
+        "workflow": "incident",
+        "operation": operation,
+        "prompt_hash": hashlib.sha256(_SYNTHESIS_SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12],
+    }
+    if cfg.llm_provider:
+        metadata["model_provider"] = cfg.llm_provider
+    if cfg.llm_model:
+        metadata["model"] = cfg.llm_model
+    if incident is not None:
+        for key, value in (
+            ("incident_source", incident.source),
+            ("alert_family", incident.alert_name),
+            ("service", incident.service),
+            ("severity", incident.severity),
+            ("investigator_mode", cfg.investigator_mode),
+        ):
+            if value:
+                metadata[key] = value
+    if trace_metadata:
+        metadata.update(trace_metadata)
+    return {
+        "configurable": {"thread_id": thread_id},
+        "tags": ["agent:boss", "workflow:incident", f"operation:{operation}"],
+        "metadata": metadata,
+    }
 
 
 class BossState(TypedDict):
@@ -188,23 +229,50 @@ def build_boss_graph(
         errors.pop("investigator", None)
         errors.pop("knowledge", None)
 
-        def _call_investigator() -> Optional[InvestigatorResult]:
+        @traceable(name="Investigator Agent", run_type="chain")
+        def _call_investigator(
+            alert_name: Optional[str],
+            service: Optional[str],
+            query_hint: str,
+        ) -> Optional[InvestigatorResult]:
             return inv_port.investigate(
-                alert_name=incident.alert_name,
-                service=incident.service,
-                query_hint=state["investigator_query_hint"],
+                alert_name=alert_name,
+                service=service,
+                query_hint=query_hint,
             )
 
-        def _call_knowledge() -> Optional[KnowledgeResult]:
+        @traceable(name="Knowledge Agent", run_type="chain")
+        def _call_knowledge(
+            query: str,
+            alert_name: Optional[str],
+            service: Optional[str],
+        ) -> Optional[KnowledgeResult]:
             return know_port.search(
-                query=state["knowledge_query"],
-                alert_name=incident.alert_name,
-                service=incident.service,
+                query=query,
+                alert_name=alert_name,
+                service=service,
             )
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            investigator_future = pool.submit(_call_investigator)
-            knowledge_future = pool.submit(_call_knowledge)
+            # Context variables carry LangGraph's tracing parent. Each worker
+            # needs its own copied context so the agent spans remain children
+            # of dispatch_agents while both agents run concurrently.
+            investigator_context = copy_context()
+            knowledge_context = copy_context()
+            investigator_future = pool.submit(
+                investigator_context.run,
+                _call_investigator,
+                incident.alert_name,
+                incident.service,
+                state["investigator_query_hint"],
+            )
+            knowledge_future = pool.submit(
+                knowledge_context.run,
+                _call_knowledge,
+                state["knowledge_query"],
+                incident.alert_name,
+                incident.service,
+            )
 
             investigator_result: Optional[InvestigatorResult] = None
             knowledge_result: Optional[KnowledgeResult] = None
@@ -464,7 +532,12 @@ class BossCoordinator:
             checkpointer=self.checkpointer,
         )
 
-    def run_incident(self, incident: IncidentInput) -> BossReport:
+    def run_incident(
+        self,
+        incident: IncidentInput,
+        *,
+        trace_metadata: Optional[dict[str, str | int | float | bool]] = None,
+    ) -> BossReport:
         """Start an incident triage run, pausing at the HITL approval gate."""
         now = _now_iso()
         initial_state: BossState = {
@@ -492,7 +565,13 @@ class BossCoordinator:
         }
         result = self.graph.invoke(
             initial_state,
-            config={"configurable": {"thread_id": incident.thread_id}},
+            config=_trace_config(
+                cfg=self.cfg,
+                thread_id=incident.thread_id,
+                operation="start",
+                incident=incident,
+                trace_metadata=trace_metadata,
+            ),
         )
         status = "awaiting_approval" if "__interrupt__" in result else result.get("status", "completed")
         return state_to_report(result, status_override=status)
@@ -501,7 +580,11 @@ class BossCoordinator:
         """Resume a paused Boss incident with an approve, reject, or follow_up decision."""
         result = self.graph.invoke(
             Command(resume=decision.model_dump()),
-            config={"configurable": {"thread_id": thread_id}},
+            config=_trace_config(
+                cfg=self.cfg,
+                thread_id=thread_id,
+                operation="resume",
+            ),
         )
         status = "awaiting_approval" if "__interrupt__" in result else result.get("status", "completed")
         return state_to_report(result, status_override=status)
